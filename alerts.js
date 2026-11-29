@@ -21,6 +21,8 @@ export function createAlerts(ctx){
   const TG_API=(process.env.TELEGRAM_API_URL||"https://api.telegram.org").replace(/\/$/,"");
   let db={rules:[],subs:[],log:[],vapid:null,settings:{futuresOnly:false}};
   try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={...db,...d,rules:d.rules||[],subs:d.subs||[],log:d.log||[],settings:{futuresOnly:false,...(d.settings||{})}};}catch{}
+  /* the per-alert "futures only" checkbox is gone: one global switch (the toolbar button) covers every alert */
+  if(db.rules.some(r=>r.futuresOnly))db.settings.futuresOnly=true;db.rules.forEach(r=>{delete r.futuresOnly;});
   let saveT=null;
   function save(){if(saveT)return;saveT=setTimeout(()=>{saveT=null;try{fs.mkdirSync(DIR,{recursive:true});const tmp=FILE+".tmp";fs.writeFileSync(tmp,JSON.stringify(db));fs.renameSync(tmp,FILE);}catch(e){logErr(e);}},300);}
 
@@ -64,17 +66,19 @@ export function createAlerts(ctx){
   }
 
   /* ---- rules ----------------------------------------------------------------------------------- */
-  const describe=r=>r.tf+" RSI "+(r.op==="above"?"crosses above ":r.op==="below"?"crosses below ":"crosses ")+r.level+(r.mode==="close"?" · bar close":" · live")+(r.also&&r.also.length?" · + "+r.also.map(a=>a.tf+(a.op==="above"?" ≥ ":" ≤ ")+a.level).join(", "):"")+(r.vol.on?" · vol > "+(r.vol.mult!==1?r.vol.mult+"× ":"")+"avg("+r.vol.len+") "+r.vol.tf:"")+(r.futuresOnly?" · futures":"");
+  const short=n=>n>=1e9?+(n/1e9).toFixed(2)+"B":n>=1e6?+(n/1e6).toFixed(2)+"M":n>=1e3?+(n/1e3).toFixed(1)+"K":String(n);
+  const describe=r=>r.tf+" RSI "+(r.op==="above"?"crosses above ":r.op==="below"?"crosses below ":"crosses ")+r.level+(r.mode==="close"?" · bar close":" · live")+(r.also&&r.also.length?" · + "+r.also.map(a=>a.tf+(a.op==="above"?" ≥ ":" ≤ ")+a.level).join(", "):"")+(r.vol.on?" · vol > "+(r.vol.mult!==1?r.vol.mult+"× ":"")+"avg("+r.vol.len+") "+r.vol.tf:"")+(r.minMcap?" · mcap ≥ $"+short(r.minMcap):"")+(r.maxMcap?" · mcap ≤ $"+short(r.maxMcap):"");
   function clean(b,id){
     b=b||{};const tf=String(b.tf||"");if(!TF.includes(tf))throw Error("Pick a timeframe.");
     const level=Number(b.level);if(!(level>0&&level<100))throw Error("RSI level must be between 1 and 99.");
     const scope=SCOPES.includes(b.scope)?b.scope:"all";let symbols=[];
     if(scope==="symbols"){symbols=String(Array.isArray(b.symbols)?b.symbols.join(","):b.symbols||"").toUpperCase().split(/[\s,;]+/).map(s=>s.replace(/[^A-Z0-9]/g,"")).map(s=>s.length>4&&s.endsWith("USDT")?s.slice(0,-4):s).filter(Boolean).slice(0,100);if(!symbols.length)throw Error("Enter at least one coin, e.g. BTC, ETH, SOL.");}
     const v=b.vol||{},r={id:id||crypto.randomBytes(5).toString("hex"),enabled:b.enabled!==false,tf,op:["above","below","either"].includes(b.op)?b.op:"above",level:+level.toFixed(2),
-      mode:b.mode==="close"?"close":"live",scope,symbols,futuresOnly:!!b.futuresOnly,
+      mode:b.mode==="close"?"close":"live",scope,symbols,minMcap:clamp(b.minMcap,0,1e13,0),maxMcap:clamp(b.maxMcap,0,1e13,0),
       also:(Array.isArray(b.also)?b.also:[]).slice(0,3).map(a=>({tf:String(a&&a.tf),op:a&&a.op==="below"?"below":"above",level:+Number(a&&a.level).toFixed(2)})).filter(a=>TF.includes(a.tf)&&a.level>0&&a.level<100),minQuoteVolume:clamp(b.minQuoteVolume,0,1e12,0),cooldownMin:Math.round(clamp(b.cooldownMin,1,1440,30)),
       vol:{on:!!v.on,tf:VOL_TFS.includes(v.tf)?v.tf:(VOL_TFS.includes(tf)?tf:"1h"),len:Math.round(clamp(v.len,2,200,20)),mult:+clamp(v.mult,.1,20,1).toFixed(2)},
       channels:{telegram:b.channels?.telegram!==false,push:b.channels?.push!==false,whatsapp:!!b.channels?.whatsapp},createdAt:Date.now()};
+    if(r.maxMcap&&r.minMcap&&r.maxMcap<r.minMcap)throw Error("Max market cap must be larger than min market cap.");
     r.name=String(b.name||"").trim().slice(0,40)||describe(r);return r;
   }
   function forget(id){for(const k of mem.keys())if(k.startsWith(id+"|"))mem.delete(k);for(const k of cool.keys())if(k.startsWith(id+"|"))cool.delete(k);}
@@ -90,7 +94,7 @@ export function createAlerts(ctx){
     const now=Date.now(),all=[...coins().values()];
     for(const r of db.rules){if(!r.enabled)continue;const set=new Set(r.symbols),hits=[];
       for(const c of all){
-        if(!inScope(r,c,set)||(c.quoteVolume||0)<r.minQuoteVolume||((r.futuresOnly||db.settings.futuresOnly)&&!c.hasFutures))continue;
+        if(!inScope(r,c,set)||(c.quoteVolume||0)<r.minQuoteVolume||(db.settings.futuresOnly&&!c.hasFutures)||(r.minMcap&&!(c.mcap>=r.minMcap))||(r.maxMcap&&!(c.mcap>0&&c.mcap<=r.maxMcap)))continue;
         const f=c.frames[r.tf];if(!f||!f.closes||!f.closes.length)continue;
         const key=r.id+"|"+c.symbol,st=mem.get(key);
         if(r.mode==="live"){
@@ -161,7 +165,7 @@ export function createAlerts(ctx){
   const status=()=>({settings:db.settings,rules:db.rules,log:db.log.slice(0,40),telegram:{configured:tgConfigured(),last:last.telegram},whatsapp:{configured:waConfigured(),last:last.whatsapp},push:{subscribers:db.subs.length,last:last.push,ok:pushOk},durable,ready:ready(),site:SITE});
   app.get("/api/push/key",(_q,res)=>res.json({key:vapid.publicKey}));
   /* master switch (also driven by the "Futures only" toggle on the screener): applies to every alert */
-  app.put("/api/alerts/settings",auth,(req,res)=>{db.settings.futuresOnly=!!req.body?.futuresOnly;save();res.json({ok:true,...status()});});
+  app.put("/api/alerts/settings",auth,(req,res)=>{db.settings.futuresOnly=!!req.body?.futuresOnly;save();broadcast("settings",db.settings);res.json({ok:true,...status()});});
   app.get("/api/alerts",auth,(_q,res)=>res.json(status()));
   app.post("/api/alerts/rules",auth,(req,res)=>{try{if(db.rules.length>=30)throw Error("Maximum 30 alerts — delete one first.");const r=clean(req.body);db.rules.push(r);save();res.json({ok:true,rule:r,...status()});}catch(e){res.status(400).json({error:e.message});}});
   app.put("/api/alerts/rules/:id",auth,(req,res)=>{try{const i=db.rules.findIndex(r=>r.id===req.params.id);if(i<0)return res.status(404).json({error:"Alert not found."});const old=db.rules[i],b=req.body||{};
@@ -188,5 +192,5 @@ export function createAlerts(ctx){
     if(i>=0)db.subs[i]=rec;else{if(db.subs.length>=20)db.subs.shift();db.subs.push(rec);}save();res.json({ok:true,subscribers:db.subs.length});});
   app.post("/api/push/unsubscribe",auth,(req,res)=>{db.subs=db.subs.filter(x=>x.endpoint!==req.body?.endpoint);save();res.json({ok:true,subscribers:db.subs.length});});
 
-  return{evaluate,reseed,status};
+  return{evaluate,reseed,status,settings:()=>db.settings};
 }

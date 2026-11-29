@@ -2,6 +2,8 @@ import express from "express";
 import {WebSocketServer,WebSocket} from "ws";
 import {createServer} from "node:http";
 import {createAlerts} from "./alerts.js";
+import {createMcap} from "./mcap.js";
+import fs from "node:fs";
 
 const app=express(),server=createServer(app),wss=new WebSocketServer({noServer:true,perMessageDeflate:{threshold:1024}});
 const PORT=Number(process.env.PORT||3000);
@@ -35,7 +37,13 @@ const clients=wss.clients,inflight=new Set(),retryAt=new Map(),seen=new Set(),ne
 let universeReady=false;
 let backoffUntil=0,dirty=false,contractMeta=new Map();
 
-app.use(express.json({limit:"32kb"}));app.use(express.static("public",{maxAge:"1h",setHeaders:(res,file)=>{if(/[\\/](sw\.js|manifest\.webmanifest)$/.test(file))res.setHeader("Cache-Control","no-cache");}}));
+/* Every deploy gets a BUILD id. index.html is served fresh (never cached) with that id on every script/style URL, so a browser
+   can never mix an old script with a new page — the website, the installed web app and a phone always run the same version. */
+const BUILD=String(process.env.RAILWAY_DEPLOYMENT_ID||process.env.RAILWAY_GIT_COMMIT_SHA||Date.now().toString(36)).replace(/[^\w]/g,"").slice(0,12);
+let indexHtml="";try{indexHtml=fs.readFileSync(new URL("./public/index.html",import.meta.url),"utf8").replaceAll("__BUILD__",BUILD);}catch(e){console.error("index.html missing",e.message);}
+const sendIndex=(_q,res)=>{res.set("Cache-Control","no-cache, no-store, must-revalidate").type("html").send(indexHtml);};
+app.get(["/","/index.html"],sendIndex);
+app.use(express.json({limit:"32kb"}));app.use(express.static("public",{index:false,etag:true,setHeaders:(res,file)=>{res.setHeader("Cache-Control",/[\\/](vendor|icons)[\\/]/.test(file)?"public, max-age=86400":"no-cache");}}));
 const num=x=>Number.isFinite(Number(x))?Number(x):0,round=x=>Number.isFinite(x)?Math.round(x*10)/10:null;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const logErr=e=>{state.errors.push(String(e.message||e));if(state.errors.length>8)state.errors.shift();};
@@ -53,11 +61,11 @@ function derive(c){for(const[tf,src]of[["12h","4h"],["2d","1d"],["3d","1d"]]){co
    when a candle period has rolled over, a synthetic candle is opened until the real one is fetched. */
 function applyTick(c,now){const p=c.price;if(!(p>0))return;for(const tf of LOAD_ORDER){const f=c.frames[tf];if(!f||!f.closes.length)continue;const n=f.times.length,last=f.times[n-1],ms=TF_MS[tf];if(now>=last+ms){const steps=Math.floor((now-last)/ms);f.synth=(f.synth||0)+steps;f.times.push(last+steps*ms);f.closes.push(p);if(f.times.length>MAXC){f.times.shift();f.closes.shift();}}else f.closes[n-1]=p;}derive(c);}
 function detectDivergence(c){const a=c.frames["4h"]?.closes||[];if(a.length<50)return"NONE";const x=a.slice(-50),rv=x.map((_,i)=>rsi(x.slice(0,i+1))),p=[];for(let i=5;i<x.length-5;i++){const w=x.slice(i-5,i+6);if(x[i]===Math.max(...w))p.push({price:x[i],rsi:rv[i],type:"H"});if(x[i]===Math.min(...w))p.push({price:x[i],rsi:rv[i],type:"L"});}const hi=p.filter(z=>z.type==="H"&&z.rsi!=null),lo=p.filter(z=>z.type==="L"&&z.rsi!=null);if(hi.length>1){const a=hi.at(-2),b=hi.at(-1);if(b.price>a.price&&b.rsi<a.rsi)return"BEARISH";}if(lo.length>1){const a=lo.at(-2),b=lo.at(-1);if(b.price<a.price&&b.rsi>a.rsi)return"BULLISH";}return"NONE";}
-function snapshot(c){const rsis={};for(const tf of TF)rsis[tf]=calc(c,tf);const vals=Object.values(rsis).filter(Number.isFinite),avg=vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:null,up=["15m","1h","4h"].every(t=>rsis[t]!=null&&rsis[t]>50),down=["15m","1h","4h"].every(t=>rsis[t]!=null&&rsis[t]<50),h=c.frames["1h"]?.closes||[],change1h=h.length>1&&h[h.length-2]!==0?(h[h.length-1]-h[h.length-2])/h[h.length-2]*100:null;return{symbol:c.symbol,base:c.base,price:c.price,change24h:c.change24h,change1h,quoteVolume:c.quoteVolume,openInterest:c.openInterest||null,oiRank:c.oiRank||null,hasFutures:!!c.hasFutures,rsis,averageRsi:round(avg),zone:zone(rsis["4h"]),confluence:up?"BULLISH":down?"BEARISH":"MIXED",divergence:c.divergence||"NONE",updatedAt:c.updatedAt||0};}
+function snapshot(c){const rsis={};for(const tf of TF)rsis[tf]=calc(c,tf);const vals=Object.values(rsis).filter(Number.isFinite),avg=vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:null,up=["15m","1h","4h"].every(t=>rsis[t]!=null&&rsis[t]>50),down=["15m","1h","4h"].every(t=>rsis[t]!=null&&rsis[t]<50),h=c.frames["1h"]?.closes||[],change1h=h.length>1&&h[h.length-2]!==0?(h[h.length-1]-h[h.length-2])/h[h.length-2]*100:null;return{symbol:c.symbol,base:c.base,price:c.price,change24h:c.change24h,change1h,quoteVolume:c.quoteVolume,openInterest:c.openInterest||null,oiRank:c.oiRank||null,hasFutures:!!c.hasFutures,mcap:c.mcap||null,mcapRank:c.mcapRank||null,rsis,averageRsi:round(avg),zone:zone(rsis["4h"]),confluence:up?"BULLISH":down?"BEARISH":"MIXED",divergence:c.divergence||"NONE",updatedAt:c.updatedAt||0};}
 function broadcast(type,data){if(!clients.size)return;const msg=JSON.stringify({type,data,at:Date.now()});for(const ws of clients)if(ws.readyState===WebSocket.OPEN)ws.send(msg);}
 /* live broadcasts only carry coins whose snapshot changed since the last broadcast (a new connection gets the full list) */
 const lastSent=new Map();
-function marketPayload(full=true){const coins=[];for(const c of state.coins.values()){const sn=snapshot(c);if(!full){const k=JSON.stringify(sn);if(lastSent.get(c.symbol)===k)continue;lastSent.set(c.symbol,k);}coins.push(sn);}return{coins,delta:!full,status:state.status,liveMarkets:state.liveMarkets,progress:state.progress,oi:state.oi,refresh:"live ticks 15s · candles on close",updatedAt:Date.now()};}
+function marketPayload(full=true){const coins=[],removed=[];for(const c of state.coins.values()){const sn=snapshot(c);if(!full){const k=JSON.stringify(sn);if(lastSent.get(c.symbol)===k)continue;lastSent.set(c.symbol,k);}coins.push(sn);}if(!full)for(const k of[...lastSent.keys()])if(!state.coins.has(k)){lastSent.delete(k);removed.push(k);}return{coins,removed,delta:!full,status:state.status,liveMarkets:state.liveMarkets,progress:state.progress,oi:state.oi,refresh:"live ticks 15s · candles on close",updatedAt:Date.now()};}
 function broadcastMarket(){if(clients.size)broadcast("market",marketPayload(false));}
 
 /* ---- MEXC spot REST (paced) ----------------------------------------------------------------- */
@@ -69,16 +77,43 @@ async function get(path,weight=1){await pace(weight);const r=await fetch(BASE+pa
 function tickerMap(t){const price=num(t.lastPrice),quote=num(t.quoteVolume)||num(t.volume)*price;return{price,change24h:num(t.priceChangePercent)*100,quoteVolume:quote,high24h:num(t.highPrice),low24h:num(t.lowPrice)};}
 function rankCoins(){[...state.coins.values()].sort((a,b)=>b.quoteVolume-a.quoteVolume).forEach((c,i)=>{c.rank=i;});}
 
+/* ---- market cap ----------------------------------------------------------------------------- */
+const mcap=createMcap({logErr});
+/* market cap = circulating supply (from the data source) x live MEXC price; coins the source does not know stay null */
+function applyMcap(priceOnly){for(const c of state.coins.values()){
+  if(!priceOnly||!c.supply){const e=mcap.pick(c.base,c.price);c.supply=e?e.supply:0;c.mcapRank=e?e.rank:null;}
+  c.mcap=c.supply>0&&c.price>0?Math.round(c.supply*c.price):null;}}
+
+/* ---- coin list timeline: listings and delistings ------------------------------------------------
+   Compared against the exchange's own list of tradable USDT pairs (not the volume-filtered set), so a coin that just goes
+   quiet is not reported as delisted. A pair must be missing twice in a row before it counts as delisted. */
+const DATA_DIR=process.env.DATA_DIR||"./data",EV_FILE=DATA_DIR+"/coin-events.json";
+let listEvents=[],listedPrev=null,missing=new Map();const trackSince=Date.now();
+try{const d=JSON.parse(fs.readFileSync(EV_FILE,"utf8"));if(Array.isArray(d.events))listEvents=d.events.slice(-300);}catch{}
+function saveEvents(){try{fs.mkdirSync(DATA_DIR,{recursive:true});fs.writeFileSync(EV_FILE,JSON.stringify({events:listEvents}));}catch{}}
+function trackListings(rows){
+  const now=Date.now(),cur=new Map(rows.map(r=>[r.symbol,r.baseAsset])),fresh=[];
+  if(!listedPrev){listedPrev=cur;return;}                                           // first load only seeds the baseline
+  const truncated=cur.size<listedPrev.size*.8;                                       // a cut-off exchange reply must not look like a mass delisting
+  for(const[sym,base]of cur){missing.delete(sym);if(!listedPrev.has(sym)){listedPrev.set(sym,base);fresh.push({type:"added",symbol:sym,base,at:now});}}
+  if(!truncated)for(const[sym,base]of[...listedPrev]){if(cur.has(sym))continue;const n=(missing.get(sym)||0)+1;if(n>=2){listedPrev.delete(sym);missing.delete(sym);fresh.push({type:"removed",symbol:sym,base,at:now});}else missing.set(sym,n);}
+  if(fresh.length){listEvents.push(...fresh);if(listEvents.length>300)listEvents.splice(0,listEvents.length-300);saveEvents();console.log("Listing changes:",fresh.map(e=>(e.type==="added"?"+":"-")+e.symbol).join(" "));broadcast("listing",{events:fresh});}}
+const timeline=()=>({now:Date.now(),build:BUILD,since:trackSince,events:listEvents.slice(-150).reverse(),
+  universe:{at:state.uniAt||0,everyMs:Math.max(3000,Number(process.env.UNIVERSE_REFRESH_MS||120000)),coins:state.coins.size,listed:state.universe.length},
+  tickers:{at:state.tickAt||0,everyMs:15000},oi:{at:state.oi.updatedAt||0,everyMs:20000,matched:state.oi.matched},
+  mcap:{...mcap.status(),matched:[...state.coins.values()].filter(c=>c.mcap>0).length},
+  rsi:{percent:state.progress.percent,status:state.status}});
 async function refreshUniverse(){
   const info=await get("/api/v3/exchangeInfo",10),tickers=await get("/api/v3/ticker/24hr",40),stats=new Map(tickers.map(t=>[t.symbol,t]));
   state.universe=info.symbols.filter(s=>(s.status==="ENABLED"||s.status==="1"||s.status===1)&&s.quoteAsset==="USDT")
     .map(s=>({symbol:s.symbol,base:s.baseAsset,...tickerMap(stats.get(s.symbol)||{})}))
     .filter(x=>x.quoteVolume>MIN_VOLUME).sort((a,b)=>b.quoteVolume-a.quoteVolume);
+  trackListings(info.symbols.filter(s=>(s.status==="ENABLED"||s.status==="1"||s.status===1)&&s.quoteAsset==="USDT"));
   const previous=state.coins;state.coins=new Map();
   for(const x of state.universe.slice(0,MAX_COINS)){const old=previous.get(x.symbol);/* reuse the object so in-flight candle jobs keep writing to the live coin */
     if(old){Object.assign(old,x,{updatedAt:Date.now(),tickAt:Date.now()});state.coins.set(x.symbol,old);}
     else state.coins.set(x.symbol,{...x,frames:{},openInterest:null,oiRank:null,updatedAt:Date.now(),tickAt:Date.now(),divergence:"NONE"});}
-  rankCoins();state.lastUpdate=Date.now();state.liveMarkets=state.coins.size;dirty=true;
+  rankCoins();applyMcap();state.lastUpdate=Date.now();state.uniAt=Date.now();state.liveMarkets=state.coins.size;dirty=true;
   /* new listings: a symbol we have never seen before (first load only seeds the set, so a restart never re-announces) */
   const fresh=[];for(const c of state.coins.values())if(!seen.has(c.symbol)){seen.add(c.symbol);if(universeReady)fresh.push({symbol:c.symbol,base:c.base,price:c.price,quoteVolume:c.quoteVolume,at:Date.now()});}
   universeReady=true;
@@ -86,7 +121,7 @@ async function refreshUniverse(){
 async function refreshTickers(){
   const rows=await get("/api/v3/ticker/24hr",40),stats=new Map(rows.map(t=>[t.symbol,t])),now=Date.now();
   for(const c of state.coins.values()){const t=stats.get(c.symbol);if(t){Object.assign(c,tickerMap(t),{updatedAt:now,tickAt:now});applyTick(c,now);}}
-  rankCoins();state.lastUpdate=now;dirty=true;
+  rankCoins();applyMcap(true);state.lastUpdate=now;state.tickAt=now;dirty=true;
   try{alerts.evaluate();}catch(e){logErr(e);}}
 
 /* ---- MEXC futures open interest ------------------------------------------------------------- */
@@ -137,7 +172,8 @@ function updateStatus(){const p=state.progress,fourH=[...state.coins.values()].f
 
 /* ---- HTTP API ------------------------------------------------------------------------------- */
 app.get("/api/health",(_q,res)=>res.json({ok:true,service:"NORDVEX RSI Screener",status:state.status,coins:state.coins.size,listed:state.universe.length,liveMarkets:state.liveMarkets,progress:state.progress,openInterest:state.oi,newListings:newListings.slice(-5),rateLimit:{weightPerSecond:RATE,backoffSeconds:Math.max(0,Math.ceil((backoffUntil-Date.now())/1000))},refresh:"ticker every 15s drives live RSI; candles re-fetched on close (exact 1m/5m candles for the top "+FAST["1m"]+"/"+FAST["5m"]+" coins, ticker-built for the rest)",errors:state.errors.slice(-4),updatedAt:state.lastUpdate,source:"MEXC Spot + Futures public REST"}));
-app.get("/api/config",(_q,res)=>res.json({telegramConfigured:!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID),alertsLocked:!process.env.ALERT_PIN,whatsappConfigured:!!(process.env.WHATSAPP_ACCESS_TOKEN&&process.env.WHATSAPP_PHONE_NUMBER_ID&&process.env.WHATSAPP_TO),timeframes:TF,coinLimit:Number.isFinite(MAX_COINS)?MAX_COINS:"all",fastCoins:FAST,source:"MEXC Spot"}));
+app.get("/api/config",(_q,res)=>res.json({telegramConfigured:!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID),alertsLocked:!process.env.ALERT_PIN,whatsappConfigured:!!(process.env.WHATSAPP_ACCESS_TOKEN&&process.env.WHATSAPP_PHONE_NUMBER_ID&&process.env.WHATSAPP_TO),timeframes:TF,coinLimit:Number.isFinite(MAX_COINS)?MAX_COINS:"all",fastCoins:FAST,source:"MEXC Spot",build:BUILD,futuresOnly:!!alerts.settings().futuresOnly}));
+app.get("/api/timeline",(_q,res)=>res.json(timeline()));
 app.get("/api/market/universe",(_q,res)=>res.json({symbols:state.universe,updatedAt:state.lastUpdate,source:"MEXC Spot"}));
 app.get("/api/market/snapshot",(_q,res)=>res.json({status:state.status,coins:[...state.coins.values()].map(snapshot),timeframes:TF,listed:state.universe.length,progress:state.progress,openInterest:state.oi,source:"MEXC Spot",updatedAt:Date.now()}));
 app.get("/api/market/scan",(_q,res)=>res.json({data:[...state.coins.values()].flatMap(c=>TF.map(tf=>({symbol:c.symbol,timeframe:tf,rsi:calc(c,tf),close:c.price}))).filter(x=>x.rsi!=null),timeframes:TF,scannedSymbols:state.coins.size,totalSymbols:state.universe.length,updatedAt:Date.now(),source:"MEXC Spot REST + live ticker, Wilder RSI"}));
@@ -163,7 +199,7 @@ app.get("/api/klines",async(req,res)=>{
 const alerts=createAlerts({app,coins:()=>state.coins,calc,rsi,TF,TF_MS,klines,broadcast,logErr,ready:()=>state.progress.percent>=90});
 app.get("/api/backtest",async(req,res)=>{try{if(limited(req,30))return res.status(429).json({error:"Too many requests."});const symbol=String(req.query.symbol||"").toUpperCase();if(!/^[A-Z0-9]{4,24}$/.test(symbol))return res.status(400).json({error:"Invalid symbol."});const rows=await get("/api/v3/klines?symbol="+symbol+"&interval=4h&limit=500",2),closes=rows.map(x=>num(x[4])),values=closes.map((_,i)=>i<PERIOD?null:rsi(closes.slice(0,i+1)));let entry=null,trades=[];for(let i=PERIOD+1;i<values.length;i++){const p=values[i-1],v=values[i];if(p==null||v==null)continue;if(entry===null&&p<30&&v>=30)entry={price:closes[i],time:num(rows[i][0])};else if(entry&&v>=50){trades.push({entry:entry.price,exit:closes[i],returnPct:(closes[i]-entry.price)/entry.price*100,entryTime:entry.time,exitTime:num(rows[i][0])});entry=null;}}const wins=trades.filter(t=>t.returnPct>0).length,net=trades.reduce((a,t)=>a+t.returnPct,0);let equity=0,peak=0,maxDd=0;for(const t of trades){equity+=t.returnPct;peak=Math.max(peak,equity);maxDd=Math.max(maxDd,peak-equity);}res.json({symbol,timeframe:"4h",period:14,historyBars:rows.length,trades:trades.length,wins,losses:trades.length-wins,winRate:trades.length?wins/trades.length*100:null,netReturnPct:net,maxDrawdownPct:maxDd,latestTrades:trades.slice(-8).reverse(),method:"Educational RSI-14 illustration: cross back above 30, exit at 50.",disclaimer:"Historical illustration only; excludes fees and slippage. Not a prediction or recommendation."});}catch(e){res.status(502).json({error:e.message});}});
 server.on("upgrade",(req,socket,head)=>{if(req.url!=="/ws")return socket.destroy();wss.handleUpgrade(req,socket,head,ws=>wss.emit("connection",ws,req));});
-wss.on("connection",ws=>{ws.send(JSON.stringify({type:"hello",data:{status:state.status,coins:state.coins.size,listed:state.universe.length}}));if(state.coins.size)ws.send(JSON.stringify({type:"market",data:marketPayload()}));});
+wss.on("connection",ws=>{ws.send(JSON.stringify({type:"hello",data:{status:state.status,coins:state.coins.size,listed:state.universe.length,build:BUILD,settings:alerts.settings()}}));if(state.coins.size)ws.send(JSON.stringify({type:"market",data:marketPayload()}));});
 
 /* ---- boot ----------------------------------------------------------------------------------- */
 const every=(ms,fn)=>setInterval(()=>fn().catch(logErr),ms);
@@ -172,7 +208,7 @@ server.listen(PORT,"0.0.0.0",async()=>{
   for(;;){try{state.status="LOADING UNIVERSE";await refreshUniverse();break;}catch(e){state.status="DEGRADED";logErr(e);console.error("Universe load failed, retrying in 20s:",e.message);await sleep(20000);}}
   console.log("Universe ready:",state.coins.size,"coins /",state.universe.length,"listed USDT pairs");
   state.status="LOADING RSI HISTORY 0%";
-  refreshContracts().then(refreshOI).catch(logErr);
+  refreshContracts().then(refreshOI).catch(logErr);mcap.start();
   every(20000,refreshOI);every(3600000,refreshContracts);
   every(15000,refreshTickers);every(Math.max(3000,Number(process.env.UNIVERSE_REFRESH_MS||120000)),refreshUniverse);
   setInterval(()=>{computeProgress();updateStatus();if(state.progress.loaded<state.progress.total)broadcast("progress",{...state.progress,done:state.progress.loaded,status:state.status});},3000);

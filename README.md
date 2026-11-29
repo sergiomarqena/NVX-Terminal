@@ -8,6 +8,10 @@ A real-time, read-only crypto spot-market RSI dashboard.
 - MEXC public Spot REST market data; no exchange API key or account connection
 - Wilder RSI-14 on 1m, 5m, 15m, 1h, 4h, 1d and 1w candles; 12h, 2d and 3d are aggregated from 4h/daily candles
 - Universe: **every enabled MEXC USDT spot pair with 24h volume** (~1,300 coins), not just the top 100
+- Market cap: MEXC has none, so it comes from CoinGecko (CoinPaprika fallback), matched by ticker with a price sanity check, shown as supply × live MEXC price. UI: **MCAP** filter tiers (plus 24h volume and 24h change filters), MCAP column, **X axis → Market Cap**, MCAP min/max on alerts. Optional env: `COINGECKO_API_KEY`, `MCAP_PAGES` (250 coins per page, default 8), `MCAP_REFRESH_MIN` (default 30)
+- Refresh timeline (chip above the chart → window): last/next refresh of coin list, prices, open interest, market cap, and every coin added to / delisted from MEXC (`/api/timeline`; yellow-ringed dots = added in the last 24h)
+- Auto-save: timeframe, market, X axis, filters, zone chips, table chips and sorting are remembered per device. Futures only is one server-side switch (toolbar button) for the screener and all alerts
+- Every deploy gets a build id; `index.html` is never cached and scripts carry `?v=BUILD`, so the website and the installed app always match (open pages reload themselves after a deploy)
 - Open interest (USD) from MEXC USDT-margined futures: `holdVol × contractSize × fairPrice`, matched to spot by base coin. Coins without a perpetual show no OI. UI: **Market → OI Top 50/100/200**, **X axis → Open Interest**, OI column in the table
 - Scatter background: procedural canvas "tunnel" animation (`public/bg.js`); respects `prefers-reduced-motion`, pauses when hidden
 - How it stays inside MEXC's limits (300 weight / 10s per IP, 429s risk an IP ban):

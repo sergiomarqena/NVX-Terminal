@@ -21,9 +21,6 @@ async function load(){
   try{data=await api("/api/alerts");}
   catch(e){if(e.status===401){pin="";try{localStorage.removeItem("nvx-pin");}catch{}return renderLogin(e.message);}return renderLogin(e.message,e.locked);}
   if(!data.rules.length){try{const b=JSON.parse(localStorage.getItem("nvx-alert-backup")||"[]");if(b.length){const r=await api("/api/alerts/restore","POST",{rules:b});data=r;if(r.restored)msg="Restored "+r.restored+" alert"+(r.restored>1?"s":"")+" from this device after a server restart.";}}catch{}}
-  if(window.NvxFutures&&data.settings&&data.settings.futuresOnly!==NvxFutures.get()){
-    if(NvxFutures.dirty()){try{data=await api("/api/alerts/settings","PUT",{futuresOnly:NvxFutures.get()});NvxFutures.clean();}catch{}}   /* toggled on the screener before the PIN was entered: local choice wins once */
-    else NvxFutures.set(data.settings.futuresOnly,true);}
   backup();render();}
 
 function renderLogin(err,locked){
@@ -34,7 +31,7 @@ function renderLogin(err,locked){
 
 function ruleLine(r){
   const cond=r.tf+" RSI "+(r.op==="above"?"↑ crosses above ":r.op==="below"?"↓ crosses below ":"crosses ")+r.level+" · "+(r.mode==="close"?"on bar close":"live")+(r.also&&r.also.length?"  AND  "+r.also.map(a=>a.tf+" RSI "+(a.op==="above"?"≥ ":"≤ ")+a.level).join("  AND  "):"");
-  const parts=[SCOPE[r.scope]+(r.scope==="symbols"?" ("+r.symbols.slice(0,6).join(", ")+(r.symbols.length>6?"…":"")+")":"")+(r.futuresOnly?" · futures coins only":""),r.minQuoteVolume?"vol ≥ $"+Number(r.minQuoteVolume).toLocaleString():null,
+  const parts=[SCOPE[r.scope]+(r.scope==="symbols"?" ("+r.symbols.slice(0,6).join(", ")+(r.symbols.length>6?"…":"")+")":"")+(r.minMcap?" · MCAP ≥ $"+short(r.minMcap):"")+(r.maxMcap?" · MCAP ≤ $"+short(r.maxMcap):""),r.minQuoteVolume?"vol ≥ $"+Number(r.minQuoteVolume).toLocaleString():null,
     r.vol.on?"volume ≥ "+(r.vol.mult!==1?r.vol.mult+"× ":"")+"avg("+r.vol.len+") on "+r.vol.tf:null,"cooldown "+r.cooldownMin+"m",
     [r.channels.telegram?"Telegram":null,r.channels.push?"notification":null,r.channels.whatsapp?"WhatsApp":null].filter(Boolean).join(" + ")||"in-page only"].filter(Boolean);
   return{cond,sub:parts.join(" · ")};}
@@ -43,14 +40,14 @@ function deliveryHtml(){
   const t=data.telegram,p=data.push,sup=window.NvxPWA?NvxPWA.support():{ok:false,why:"Loading…"};
   const last=x=>x&&x.at?(x.ok?"last send OK ":"last send FAILED: "+esc(x.error)+" ")+new Date(x.at).toLocaleTimeString():"";
   const fo=!!(data.settings&&data.settings.futuresOnly);
-  return '<div class="al-card"><div class="alert-row"><div><b>Futures coins only</b><small>Applies to ALL alerts and to the screener (same switch as the “Futures only” button)</small></div><label class="sw"><input type="checkbox" id="al-fut"'+(fo?" checked":"")+'><i></i></label></div><div class="alert-row"><div><b>Telegram</b><small>'+(t.configured?"Configured · "+(last(t.last)||"no alert sent yet"):"Not configured — set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Railway")+'</small></div><button class="btn" id="al-test-tg"'+(t.configured?"":" disabled")+'>Send test</button></div>'+
+  return '<div class="al-card"><div class="alert-row"><div><b>Futures filter</b><small>'+(fo?"ON — alerts fire only for coins with a MEXC futures contract":"OFF — alerts cover all MEXC coins")+' · change it with the “Futures only” button at the top of the screener (one switch for everything)</small></div><span class="al-pill '+(fo?"on":"")+'">'+(fo?"ON":"OFF")+'</span></div><div class="alert-row"><div><b>Telegram</b><small>'+(t.configured?"Configured · "+(last(t.last)||"no alert sent yet"):"Not configured — set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Railway")+'</small></div><button class="btn" id="al-test-tg"'+(t.configured?"":" disabled")+'>Send test</button></div>'+
     '<div class="alert-row"><div><b>Notifications on this device</b><small id="al-push-state">'+(sup.ok?(p.subscribers+" device"+(p.subscribers===1?"":"s")+" subscribed"):esc(sup.why))+(p.last&&p.last.at&&!p.last.ok?" · last push failed: "+esc(p.last.error):"")+'</small></div><span class="al-btns"><button class="btn" id="al-push-on"'+(sup.ok?"":" disabled")+'>Enable</button><button class="btn" id="al-push-test">Test</button></span></div>'+
     (window.NvxPWA&&!NvxPWA.standalone()?'<div class="alert-row"><div><b>Install as an app</b><small>'+(NvxPWA.isIOS?"Share ▸ Add to Home Screen (needed for iPhone notifications)":"Adds NORDVEX to your home screen / desktop")+'</small></div><button class="btn" id="al-install">'+(NvxPWA.isIOS?"How?":"Install")+'</button></div>':"")+
     (data.durable?"":'<p class="muted tiny">Alerts are stored on the server’s disk and re-sent from this device after every redeploy, so open this panel once after an update. A Railway Volume (variable DATA_DIR) makes them permanent.</p>')+"</div>";}
 
 const alsoRow=(a,i)=>'<div class="al-also" data-i="'+i+'"><select class="a-tf">'+opts(TFS,a.tf)+'</select><select class="a-op"><option value="above"'+(a.op==="above"?" selected":"")+'>RSI ≥</option><option value="below"'+(a.op==="below"?" selected":"")+'>RSI ≤</option></select><input class="a-lv" type="number" min="1" max="99" step="0.1" inputmode="decimal" value="'+a.level+'"><button type="button" class="btn a-x" title="Remove">×</button></div>';
 function formHtml(r){
-  r=r||{tf:"5m",op:"above",level:80,mode:"live",scope:"all",symbols:[],minQuoteVolume:100000,cooldownMin:30,vol:{on:false,tf:"5m",len:20,mult:1},channels:{telegram:true,push:true},name:"",also:[],futuresOnly:false};
+  r=r||{tf:"5m",op:"above",level:80,mode:"live",scope:"all",symbols:[],minQuoteVolume:100000,cooldownMin:30,vol:{on:false,tf:"5m",len:20,mult:1},channels:{telegram:true,push:true},name:"",also:[],minMcap:0,maxMcap:0};
   return '<form id="al-form" class="al-form" autocomplete="off"><h3>'+(editing?"Edit alert":draft?"New alert (copy)":"New alert")+'</h3>'+
   '<label>Name (optional)<input id="f-name" maxlength="40" placeholder="e.g. 5m pump scanner" value="'+esc(r.name&&r.name!==ruleDefaultName(r)?r.name:"")+'"></label>'+
   '<div class="al-grid"><label>RSI timeframe<select id="f-tf">'+opts(TFS,r.tf)+'</select></label>'+
@@ -58,7 +55,8 @@ function formHtml(r){
   '<label>RSI level<input id="f-level" type="number" min="1" max="99" step="0.1" inputmode="decimal" value="'+r.level+'"></label>'+
   '<label>Trigger<select id="f-mode"><option value="live"'+(r.mode==="live"?" selected":"")+'>Live — the moment it hits</option><option value="close"'+(r.mode==="close"?" selected":"")+'>Bar close — confirmed</option></select></label>'+
   '<label>Coins<select id="f-scope">'+Object.entries(SCOPE).map(([k,v])=>'<option value="'+k+'"'+(r.scope===k?" selected":"")+">"+v+"</option>").join("")+'</select></label>'+
-  '<label class="al-check"><input type="checkbox" id="f-fut"'+(r.futuresOnly?" checked":"")+'> <span><b>Futures coins only</b> — alert only for coins that have a MEXC futures contract</span></label>'+
+  '<label>Min market cap ($, optional)<input id="f-minmc" type="number" min="0" inputmode="numeric" placeholder="e.g. 50000000" value="'+(r.minMcap||"")+'"></label>'+
+  '<label>Max market cap ($, optional)<input id="f-maxmc" type="number" min="0" inputmode="numeric" placeholder="e.g. 1000000000" value="'+(r.maxMcap||"")+'"></label>'+
   '<label id="f-sym-wrap"'+(r.scope==="symbols"?"":" hidden")+'>Coin list<input id="f-symbols" placeholder="BTC, ETH, SOL" value="'+esc((r.symbols||[]).join(", "))+'"></label>'+
   '<label>Min 24h volume ($)<input id="f-minvol" type="number" min="0" inputmode="numeric" value="'+r.minQuoteVolume+'"></label>'+
   '<label>Cooldown per coin (min)<input id="f-cool" type="number" min="1" max="1440" inputmode="numeric" value="'+r.cooldownMin+'"></label></div>'+
@@ -78,12 +76,13 @@ function render(){
     '<h3>Recent alerts</h3>'+(log.length?'<div class="al-log">'+log.slice(0,15).map(x=>'<div class="al-log-row" data-symbol="'+esc(x.symbol)+'"><b>'+esc(x.base)+'</b><span>'+esc(x.tf)+" RSI "+(x.dir==="up"?"↑":"↓")+" "+Number(x.rsi).toFixed(1)+(x.volRatio!=null?" · vol "+x.volRatio+"×":"")+'</span><small>'+new Date(x.at).toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})+"</small></div>").join("")+"</div>":'<p class="muted">Nothing has fired yet.</p>');
   setMsg(msg,msgOk);bind();paintPushBtn();}
 
+const short=n=>n>=1e9?+(n/1e9).toFixed(2)+"B":n>=1e6?+(n/1e6).toFixed(2)+"M":n>=1e3?+(n/1e3).toFixed(1)+"K":String(n);
 const readAlso=()=>[...document.querySelectorAll("#f-also .al-also")].map(d=>({tf:d.querySelector(".a-tf").value,op:d.querySelector(".a-op").value,level:Number(d.querySelector(".a-lv").value)||60}));
 function paintAlso(list){$("f-also").innerHTML=list.map(alsoRow).join("");$("f-also-add").hidden=list.length>=3;$("f-also").querySelectorAll(".a-x").forEach(b=>b.onclick=()=>{const l=readAlso();l.splice(Number(b.closest(".al-also").dataset.i),1);paintAlso(l);});}
 function readForm(){
   const v=id=>$(id).value;
   return{name:v("f-name"),tf:v("f-tf"),op:v("f-op"),level:Number(v("f-level")),mode:v("f-mode"),scope:v("f-scope"),symbols:v("f-symbols"),minQuoteVolume:Number(v("f-minvol"))||0,cooldownMin:Number(v("f-cool"))||30,
-    vol:{on:$("f-vol").checked,tf:v("f-voltf"),len:Number(v("f-vollen"))||20,mult:Number(v("f-volmult"))||1},channels:{telegram:$("f-tg").checked,push:$("f-push").checked},futuresOnly:$("f-fut").checked,also:readAlso(),enabled:true};}
+    vol:{on:$("f-vol").checked,tf:v("f-voltf"),len:Number(v("f-vollen"))||20,mult:Number(v("f-volmult"))||1},channels:{telegram:$("f-tg").checked,push:$("f-push").checked},minMcap:Number(v("f-minmc"))||0,maxMcap:Number(v("f-maxmc"))||0,also:readAlso(),enabled:true};}
 
 function bind(){
   $("f-also-add").onclick=()=>{const l=readAlso();if(l.length<3){const tf=$("f-tf").value;l.push({tf:tf==="1h"?"4h":"1h",op:"above",level:60});paintAlso(l);}};
@@ -102,7 +101,6 @@ function bind(){
     row.querySelector('[data-act="edit"]').onclick=()=>{editing=id;draft=null;msg="";render();$("al-form").scrollIntoView({behavior:"smooth",block:"start"});};
     row.querySelector('[data-act="del"]').onclick=async()=>{if(!confirm("Delete this alert?"))return;try{data=await api("/api/alerts/rules/"+id,"DELETE");if(editing===id)editing=null;backup();msg="Alert deleted.";render();}catch(err){setMsg(err.message,false);}};});
   root().querySelectorAll(".al-log-row").forEach(n=>n.onclick=()=>{$("alert-modal").classList.remove("open");if(window.openDetail)openDetail(n.dataset.symbol);});
-  $("al-fut").onchange=async e=>{const v=e.target.checked;try{data=await api("/api/alerts/settings","PUT",{futuresOnly:v});if(window.NvxFutures)NvxFutures.set(v,true);msg=v?"Alerts and screener now show futures coins only.":"Futures filter off — all MEXC coins.";msgOk=true;render();}catch(err){setMsg(err.message,false);e.target.checked=!v;}};
   const tg=$("al-test-tg");if(tg)tg.onclick=async()=>{tg.disabled=true;setMsg("Sending Telegram test…");try{const d=await api("/api/alerts/test","POST",{channel:"telegram"});setMsg(d.message);load2();}catch(e){setMsg(e.message,false);}tg.disabled=false;};
   const on=$("al-push-on");if(on)on.onclick=async()=>{on.disabled=true;try{
       const sub=await NvxPWA.currentSub();

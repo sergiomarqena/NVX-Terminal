@@ -1,20 +1,27 @@
 /* NORDVEX service worker: makes the screener installable, shows push notifications (also when the app is closed)
    and keeps the page shell available offline. Market data (/api, websocket) is never cached. */
-const CACHE = "nvx-shell-v1";
-const SHELL = ["/", "/styles.css", "/app.js", "/chart.js", "/sound.js", "/bg.js", "/alerts.js", "/pwa.js", "/manifest.webmanifest", "/icons/icon-192.png"];
+const CACHE = "nvx-shell-v2";
+const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png"];
 
 self.addEventListener("install", e => {
-  e.waitUntil(caches.open(CACHE).then(c => Promise.allSettled(SHELL.map(u => c.add(u)))).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => Promise.allSettled(SHELL.map(u => c.add(new Request(u, { cache: "reload" }))))).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil((async () => {
+    const keys = await caches.keys(), upgrading = keys.some(k => k.startsWith("nvx-shell-") && k !== CACHE);
+    await Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)));
+    await self.clients.claim();
+    /* an older worker may have left stale scripts in open pages: reload them once so every window runs this version */
+    if (upgrading) for (const c of await self.clients.matchAll({ type: "window" })) { try { await c.navigate(c.url); } catch {} }
+  })());
 });
 
-/* network first, fall back to the cached shell when offline */
+/* network first and always revalidated (cache: "no-cache" skips the browser's HTTP cache), cached shell only when offline */
 self.addEventListener("fetch", e => {
   const r = e.request, u = new URL(r.url);
   if (r.method !== "GET" || u.origin !== location.origin || u.pathname.startsWith("/api/") || u.pathname === "/ws" || u.pathname === "/sw.js") return;
-  e.respondWith(fetch(r).then(res => {
+  const live = r.mode === "navigate" ? fetch(u.href, { cache: "no-cache", credentials: "same-origin" }) : fetch(r, { cache: "no-cache" });
+  e.respondWith(live.then(res => {
     if (res.ok && res.type === "basic") { const copy = res.clone(); caches.open(CACHE).then(c => c.put(r, copy)); }
     return res;
   }).catch(() => caches.match(r).then(m => m || (r.mode === "navigate" ? caches.match("/") : Response.error()))));
