@@ -93,7 +93,7 @@ async function refreshContracts(){const rows=await futGet("/api/v1/contract/deta
 async function refreshOI(){
   if(!contractMeta.size)await refreshContracts();
   const rows=await futGet("/api/v1/contract/ticker"),arr=Array.isArray(rows)?rows:rows?[rows]:[];
-  for(const c of state.coins.values()){c.openInterest=null;c.oiRank=null;}
+  for(const c of state.coins.values()){c.openInterest=null;c.oiRank=null;c.hasFutures=contractMeta.has(c.symbol.replace(/USDT$/,"_USDT"));}
   let matched=0;
   for(const r of arr){const sym=String(r.symbol||"");if(!sym.endsWith("_USDT"))continue;const c=state.coins.get(sym.replace("_","")),size=contractMeta.get(sym);if(!c||!size)continue;const oi=num(r.holdVol)*size*(num(r.fairPrice)||num(r.lastPrice)||c.price);if(oi>0){c.openInterest=oi;matched++;}}
   [...state.coins.values()].filter(c=>c.openInterest).sort((a,b)=>b.openInterest-a.openInterest).forEach((c,i)=>{c.oiRank=i+1;});

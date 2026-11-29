@@ -113,3 +113,6 @@ footer a{color:#7f95b8}
 /* modal cards must never be wider than the phone screen */
 .modal{grid-template-columns:minmax(0,1fr)}.modal-card{width:min(520px,100%)}.al-card-wrap{width:min(640px,100%)}
 [hidden]{display:none!important}
+.al-also-box{margin:6px 0 12px;padding:10px;border:1px dashed #33425a;border-radius:9px}.al-also-box small{color:var(--muted);font-size:10px;margin-left:4px}
+.al-also{display:grid;grid-template-columns:1fr 1fr 78px 38px;gap:6px;margin:8px 0}.al-also select,.al-also input{width:100%;font-size:13px;padding:8px}.al-also .btn{padding:6px 0}
+#f-also-add{margin-top:2px}

@@ -64,14 +64,15 @@ export function createAlerts(ctx){
   }
 
   /* ---- rules ----------------------------------------------------------------------------------- */
-  const describe=r=>r.tf+" RSI "+(r.op==="above"?"crosses above ":r.op==="below"?"crosses below ":"crosses ")+r.level+(r.mode==="close"?" · bar close":" · live")+(r.vol.on?" · vol > "+(r.vol.mult!==1?r.vol.mult+"× ":"")+"avg("+r.vol.len+") "+r.vol.tf:"");
+  const describe=r=>r.tf+" RSI "+(r.op==="above"?"crosses above ":r.op==="below"?"crosses below ":"crosses ")+r.level+(r.mode==="close"?" · bar close":" · live")+(r.also&&r.also.length?" · + "+r.also.map(a=>a.tf+(a.op==="above"?" ≥ ":" ≤ ")+a.level).join(", "):"")+(r.vol.on?" · vol > "+(r.vol.mult!==1?r.vol.mult+"× ":"")+"avg("+r.vol.len+") "+r.vol.tf:"")+(r.futuresOnly?" · futures":"");
   function clean(b,id){
     b=b||{};const tf=String(b.tf||"");if(!TF.includes(tf))throw Error("Pick a timeframe.");
     const level=Number(b.level);if(!(level>0&&level<100))throw Error("RSI level must be between 1 and 99.");
     const scope=SCOPES.includes(b.scope)?b.scope:"all";let symbols=[];
     if(scope==="symbols"){symbols=String(Array.isArray(b.symbols)?b.symbols.join(","):b.symbols||"").toUpperCase().split(/[\s,;]+/).map(s=>s.replace(/[^A-Z0-9]/g,"")).map(s=>s.length>4&&s.endsWith("USDT")?s.slice(0,-4):s).filter(Boolean).slice(0,100);if(!symbols.length)throw Error("Enter at least one coin, e.g. BTC, ETH, SOL.");}
     const v=b.vol||{},r={id:id||crypto.randomBytes(5).toString("hex"),enabled:b.enabled!==false,tf,op:["above","below","either"].includes(b.op)?b.op:"above",level:+level.toFixed(2),
-      mode:b.mode==="close"?"close":"live",scope,symbols,minQuoteVolume:clamp(b.minQuoteVolume,0,1e12,0),cooldownMin:Math.round(clamp(b.cooldownMin,1,1440,30)),
+      mode:b.mode==="close"?"close":"live",scope,symbols,futuresOnly:!!b.futuresOnly,
+      also:(Array.isArray(b.also)?b.also:[]).slice(0,3).map(a=>({tf:String(a&&a.tf),op:a&&a.op==="below"?"below":"above",level:+Number(a&&a.level).toFixed(2)})).filter(a=>TF.includes(a.tf)&&a.level>0&&a.level<100),minQuoteVolume:clamp(b.minQuoteVolume,0,1e12,0),cooldownMin:Math.round(clamp(b.cooldownMin,1,1440,30)),
       vol:{on:!!v.on,tf:VOL_TFS.includes(v.tf)?v.tf:(VOL_TFS.includes(tf)?tf:"1h"),len:Math.round(clamp(v.len,2,200,20)),mult:+clamp(v.mult,.1,20,1).toFixed(2)},
       channels:{telegram:b.channels?.telegram!==false,push:b.channels?.push!==false,whatsapp:!!b.channels?.whatsapp},createdAt:Date.now()};
     r.name=String(b.name||"").trim().slice(0,40)||describe(r);return r;
@@ -89,13 +90,13 @@ export function createAlerts(ctx){
     const now=Date.now(),all=[...coins().values()];
     for(const r of db.rules){if(!r.enabled)continue;const set=new Set(r.symbols),hits=[];
       for(const c of all){
-        if(!inScope(r,c,set)||(c.quoteVolume||0)<r.minQuoteVolume)continue;
+        if(!inScope(r,c,set)||(c.quoteVolume||0)<r.minQuoteVolume||(r.futuresOnly&&!c.hasFutures))continue;
         const f=c.frames[r.tf];if(!f||!f.closes||!f.closes.length)continue;
         const key=r.id+"|"+c.symbol,st=mem.get(key);
         if(r.mode==="live"){
           const v=calc(c,r.tf);if(v==null)continue;
           if(!st){mem.set(key,{v});continue;}
-          const p=st.v;st.v=v;const dir=crossed(r,p,v);if(dir)hits.push({c,dir,v,p});
+          const p=st.v;st.v=v;const dir=crossed(r,p,v),al=dir?alsoCheck(r,c):null;if(dir&&al)hits.push({c,dir,v,p,also:al});
         }else{
           const barT=f.times[f.times.length-1];
           if(!st){mem.set(key,{barT});continue;}
@@ -103,12 +104,14 @@ export function createAlerts(ctx){
           if(!f.tick&&(f.synth||0)>0&&now-barT<45000)continue; /* wait for the real candle of the bar that just closed */
           st.barT=barT;const cl=f.closes;if(cl.length<17)continue;
           const v=rv(rsi(cl.slice(0,-1))),p=rv(rsi(cl.slice(0,-2)));if(v==null||p==null)continue;
-          const dir=crossed(r,p,v);if(dir)hits.push({c,dir,v,p});
+          const dir=crossed(r,p,v),al=dir?alsoCheck(r,c):null;if(dir&&al)hits.push({c,dir,v,p,also:al});
         }
       }
       if(hits.length)handleHits(r,hits).catch(logErr);
     }
   }
+  /* extra conditions of the same alert (all must hold right now): e.g. 5m crosses 80 AND 1h RSI >= 60 */
+  function alsoCheck(r,c){const out=[];for(const a of r.also||[]){const v=calc(c,a.tf);if(v==null||(a.op==="above"?v<a.level:v>a.level))return null;out.push({tf:a.tf,op:a.op,level:a.level,v});}return out;}
   /* a restored/refreshed candle series must not look like a fresh crossing */
   function reseed(symbol,tf){for(const r of db.rules)if(r.tf===tf)mem.delete(r.id+"|"+symbol);}
 
@@ -128,7 +131,7 @@ export function createAlerts(ctx){
     for(const h of checked)if(h){cool.set(r.id+"|"+h.c.symbol,Date.now());hits.push(h);}
     if(!hits.length)return;
     hits.sort((a,b)=>(b.c.quoteVolume||0)-(a.c.quoteVolume||0));
-    const items=hits.map(h=>({symbol:h.c.symbol,base:h.c.base,price:h.c.price,change24h:h.c.change24h,rsi:h.v,prev:h.p,dir:h.dir,tf:r.tf,level:r.level,volRatio:h.vol?+h.vol.ratio.toFixed(2):null}));
+    const items=hits.map(h=>({symbol:h.c.symbol,base:h.c.base,price:h.c.price,change24h:h.c.change24h,rsi:h.v,prev:h.p,dir:h.dir,tf:r.tf,level:r.level,volRatio:h.vol?+h.vol.ratio.toFixed(2):null,also:(h.also||[]).map(a=>({tf:a.tf,op:a.op,level:a.level,v:a.v}))}));
     for(const it of items.slice(0,40)){db.log.unshift({at:Date.now(),rule:r.name,...it});}
     db.log.length=Math.min(db.log.length,80);save();
     broadcast("alert",{rule:r.name,tf:r.tf,items:items.slice(0,10),total:items.length});
@@ -139,9 +142,9 @@ export function createAlerts(ctx){
   }
   const dirWord=it=>it.dir==="up"?"↑":"↓";
   function oneText(r,it){return["🔔 NORDVEX · "+it.base+"/USDT",it.tf+" RSI "+dirWord(it)+" "+it.level+"  →  "+it.rsi.toFixed(1),"Price "+fmtPrice(it.price)+" · 24h "+(it.change24h>=0?"+":"")+(+it.change24h||0).toFixed(2)+"%",
-    it.volRatio!=null?"Volume ✓ "+r.vol.tf+" bar "+it.volRatio.toFixed(2)+"× its "+r.vol.len+"-bar average":null,"Rule: "+r.name,SITE?SITE+"/?coin="+it.symbol:null].filter(Boolean).join("\n");}
+    ...(it.also||[]).map(a=>"Also ✓ "+a.tf+" RSI "+a.v.toFixed(1)+(a.op==="above"?" ≥ ":" ≤ ")+a.level),it.volRatio!=null?"Volume ✓ "+r.vol.tf+" bar "+it.volRatio.toFixed(2)+"× its "+r.vol.len+"-bar average":null,"Rule: "+r.name,SITE?SITE+"/?coin="+it.symbol:null].filter(Boolean).join("\n");}
   function digestText(r,items){return["🔔 NORDVEX · "+items.length+" coins · "+r.name,...items.slice(0,25).map(it=>"• "+it.base+"  "+it.rsi.toFixed(1)+" "+dirWord(it)+"  "+fmtPrice(it.price)+(it.volRatio!=null?"  vol "+it.volRatio.toFixed(1)+"×":"")),items.length>25?"+ "+(items.length-25)+" more":null,SITE||null].filter(Boolean).join("\n");}
-  const onePush=(r,it)=>({title:"NORDVEX · "+it.base+"/USDT",body:it.tf+" RSI "+dirWord(it)+" "+it.level+" → "+it.rsi.toFixed(1)+" · "+fmtPrice(it.price)+(it.volRatio!=null?" · vol "+it.volRatio.toFixed(1)+"× avg":""),tag:r.id+":"+it.symbol,url:"/?coin="+it.symbol});
+  const onePush=(r,it)=>({title:"NORDVEX · "+it.base+"/USDT",body:it.tf+" RSI "+dirWord(it)+" "+it.level+" → "+it.rsi.toFixed(1)+" · "+fmtPrice(it.price)+(it.also&&it.also.length?" · "+it.also.map(a=>a.tf+" "+a.v.toFixed(0)).join(", "):"")+(it.volRatio!=null?" · vol "+it.volRatio.toFixed(1)+"× avg":""),tag:r.id+":"+it.symbol,url:"/?coin="+it.symbol});
   const digestPush=(r,items)=>({title:"NORDVEX · "+items.length+" coins · "+r.name,body:items.slice(0,6).map(it=>it.base+" "+it.rsi.toFixed(0)).join(", ")+(items.length>6?" +"+(items.length-6)+" more":""),tag:r.id+":digest",url:"/"});
 
   /* ---- HTTP ------------------------------------------------------------------------------------ */
