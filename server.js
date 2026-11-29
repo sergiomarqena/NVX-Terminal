@@ -13,7 +13,7 @@ const FUT=process.env.MEXC_FUTURES_URL||"https://contract.mexc.com";
    spot REST call goes through one shared pacer. MEXC_RATE = weight per second (default 15 = half
    the allowance). SCREENER_MAX_COINS limits the universe ("all" or unset = every USDT pair);
    the legacy SCREENER_COINS variable is ignored because it used to cap the universe at 100. */
-const RATE=Math.max(2,Number(process.env.MEXC_RATE||15));
+const RATE=Math.max(2,Number(process.env.MEXC_RATE||15)),RATE_BOOT=Math.max(RATE,Number(process.env.MEXC_RATE_BOOT||20)); // faster only while the first RSI history is loading
 const parseLimit=v=>{const s=String(v??"").trim().toLowerCase();if(!s||s==="all")return Infinity;const n=Number(s);return Number.isFinite(n)&&n>0?Math.floor(n):Infinity;};
 const MAX_COINS=parseLimit(process.env.SCREENER_MAX_COINS);
 const MIN_VOLUME=Math.max(0,Number(process.env.SCREENER_MIN_VOLUME||0));
@@ -44,7 +44,8 @@ const logErr=e=>{state.errors.push(String(e.message||e));if(state.errors.length>
 function rsi(values){if(!values||values.length<PERIOD+1)return null;let g=0,l=0;for(let i=1;i<=PERIOD;i++){const d=values[i]-values[i-1];g+=Math.max(d,0);l+=Math.max(-d,0);}g/=PERIOD;l/=PERIOD;for(let i=PERIOD+1;i<values.length;i++){const d=values[i]-values[i-1];g=(g*13+Math.max(d,0))/14;l=(l*13+Math.max(-d,0))/14;}return l===0?(g===0?50:100):100-100/(1+g/l);}
 function zone(v){return v==null?"loading":v>=70?"overbought":v>=60?"strong":v<=30?"oversold":v<=40?"weak":"neutral";}
 /* a frame is {times[],closes[],...}: only closes are needed for RSI, which keeps 1,300 coins x 7 frames small */
-function calc(c,tf){const f=c.frames[tf];if(!f)return null;if(f.tick){if(Date.now()-(c.tickAt||0)>180000)return null;}else if((f.synth||0)>3)return null;return round(rsi(f.closes));}
+/* RSI is always shown while the ticker feed is fresh: a candle series that is a little behind (queue busy) is still extended by live ticks, so values must not blink out */
+function calc(c,tf){const f=c.frames[tf];if(!f)return null;if(Date.now()-(c.tickAt||0)>180000)return null;return round(rsi(f.closes));}
 function setFrame(c,tf,times,closes){c.frames[tf]={times:times.slice(-MAXC),closes:closes.slice(-MAXC),fetchedLast:times.at(-1)||0,fetchedAt:Date.now(),synth:0,nextAt:0};}
 function agg(f,periodMs){if(!f)return null;const t=[],cl=[];for(let i=0;i<f.times.length;i++){const k=Math.floor(f.times[i]/periodMs)*periodMs;if(t.length&&t[t.length-1]===k)cl[cl.length-1]=f.closes[i];else{t.push(k);cl.push(f.closes[i]);}}return{times:t.slice(-MAXC),closes:cl.slice(-MAXC)};}
 function derive(c){for(const[tf,src]of[["12h","4h"],["2d","1d"],["3d","1d"]]){const d=agg(c.frames[src],TF_MS[tf]);if(d)c.frames[tf]=d;}}
@@ -52,14 +53,16 @@ function derive(c){for(const[tf,src]of[["12h","4h"],["2d","1d"],["3d","1d"]]){co
    when a candle period has rolled over, a synthetic candle is opened until the real one is fetched. */
 function applyTick(c,now){const p=c.price;if(!(p>0))return;for(const tf of LOAD_ORDER){const f=c.frames[tf];if(!f||!f.closes.length)continue;const n=f.times.length,last=f.times[n-1],ms=TF_MS[tf];if(now>=last+ms){const steps=Math.floor((now-last)/ms);f.synth=(f.synth||0)+steps;f.times.push(last+steps*ms);f.closes.push(p);if(f.times.length>MAXC){f.times.shift();f.closes.shift();}}else f.closes[n-1]=p;}derive(c);}
 function detectDivergence(c){const a=c.frames["4h"]?.closes||[];if(a.length<50)return"NONE";const x=a.slice(-50),rv=x.map((_,i)=>rsi(x.slice(0,i+1))),p=[];for(let i=5;i<x.length-5;i++){const w=x.slice(i-5,i+6);if(x[i]===Math.max(...w))p.push({price:x[i],rsi:rv[i],type:"H"});if(x[i]===Math.min(...w))p.push({price:x[i],rsi:rv[i],type:"L"});}const hi=p.filter(z=>z.type==="H"&&z.rsi!=null),lo=p.filter(z=>z.type==="L"&&z.rsi!=null);if(hi.length>1){const a=hi.at(-2),b=hi.at(-1);if(b.price>a.price&&b.rsi<a.rsi)return"BEARISH";}if(lo.length>1){const a=lo.at(-2),b=lo.at(-1);if(b.price<a.price&&b.rsi>a.rsi)return"BULLISH";}return"NONE";}
-function snapshot(c){const rsis={};for(const tf of TF)rsis[tf]=calc(c,tf);const vals=Object.values(rsis).filter(Number.isFinite),avg=vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:null,up=["15m","1h","4h"].every(t=>rsis[t]!=null&&rsis[t]>50),down=["15m","1h","4h"].every(t=>rsis[t]!=null&&rsis[t]<50),h=c.frames["1h"]?.closes||[],change1h=h.length>1&&h[h.length-2]!==0?(h[h.length-1]-h[h.length-2])/h[h.length-2]*100:null;return{symbol:c.symbol,base:c.base,price:c.price,change24h:c.change24h,change1h,quoteVolume:c.quoteVolume,openInterest:c.openInterest||null,oiRank:c.oiRank||null,rsis,averageRsi:round(avg),zone:zone(rsis["4h"]),confluence:up?"BULLISH":down?"BEARISH":"MIXED",divergence:c.divergence||"NONE",updatedAt:c.updatedAt||0};}
+function snapshot(c){const rsis={};for(const tf of TF)rsis[tf]=calc(c,tf);const vals=Object.values(rsis).filter(Number.isFinite),avg=vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:null,up=["15m","1h","4h"].every(t=>rsis[t]!=null&&rsis[t]>50),down=["15m","1h","4h"].every(t=>rsis[t]!=null&&rsis[t]<50),h=c.frames["1h"]?.closes||[],change1h=h.length>1&&h[h.length-2]!==0?(h[h.length-1]-h[h.length-2])/h[h.length-2]*100:null;return{symbol:c.symbol,base:c.base,price:c.price,change24h:c.change24h,change1h,quoteVolume:c.quoteVolume,openInterest:c.openInterest||null,oiRank:c.oiRank||null,hasFutures:!!c.hasFutures,rsis,averageRsi:round(avg),zone:zone(rsis["4h"]),confluence:up?"BULLISH":down?"BEARISH":"MIXED",divergence:c.divergence||"NONE",updatedAt:c.updatedAt||0};}
 function broadcast(type,data){if(!clients.size)return;const msg=JSON.stringify({type,data,at:Date.now()});for(const ws of clients)if(ws.readyState===WebSocket.OPEN)ws.send(msg);}
-function marketPayload(){return{coins:[...state.coins.values()].map(snapshot),status:state.status,liveMarkets:state.liveMarkets,progress:state.progress,oi:state.oi,refresh:"live ticks 15s · candles on close",updatedAt:Date.now()};}
-function broadcastMarket(){if(clients.size)broadcast("market",marketPayload());}
+/* live broadcasts only carry coins whose snapshot changed since the last broadcast (a new connection gets the full list) */
+const lastSent=new Map();
+function marketPayload(full=true){const coins=[];for(const c of state.coins.values()){const sn=snapshot(c);if(!full){const k=JSON.stringify(sn);if(lastSent.get(c.symbol)===k)continue;lastSent.set(c.symbol,k);}coins.push(sn);}return{coins,delta:!full,status:state.status,liveMarkets:state.liveMarkets,progress:state.progress,oi:state.oi,refresh:"live ticks 15s · candles on close",updatedAt:Date.now()};}
+function broadcastMarket(){if(clients.size)broadcast("market",marketPayload(false));}
 
 /* ---- MEXC spot REST (paced) ----------------------------------------------------------------- */
 let nextSlot=0;
-async function pace(weight=1){for(;;){const now=Date.now();if(now<backoffUntil){await sleep(backoffUntil-now+250);continue;}const start=Math.max(nextSlot,now);nextSlot=start+weight*1000/RATE;if(start>now)await sleep(start-now);if(Date.now()>=backoffUntil)return;}}
+async function pace(weight=1){for(;;){const now=Date.now();if(now<backoffUntil){await sleep(backoffUntil-now+250);continue;}const start=Math.max(nextSlot,now);nextSlot=start+weight*1000/(state.progress&&state.progress.percent<100?RATE_BOOT:RATE);if(start>now)await sleep(start-now);if(Date.now()>=backoffUntil)return;}}
 async function get(path,weight=1){await pace(weight);const r=await fetch(BASE+path,{headers:{"user-agent":"NORDVEX-RSI-Screener/2.0"},signal:AbortSignal.timeout(15000)});
   if(r.status===429||r.status===418){const wait=Math.min(600,Math.max(10,Number(r.headers.get("retry-after"))||30));backoffUntil=Math.max(backoffUntil,Date.now()+wait*1000);throw new Error("MEXC API HTTP "+r.status+" — backing off "+wait+"s");}
   if(!r.ok)throw new Error("MEXC API HTTP "+r.status+" "+path);const d=await r.json();if(d&&d.code!==undefined&&d.code!==200)throw new Error("MEXC API "+d.code+": "+(d.msg||"request failed"));return d;}
@@ -73,8 +76,8 @@ async function refreshUniverse(){
     .filter(x=>x.quoteVolume>MIN_VOLUME).sort((a,b)=>b.quoteVolume-a.quoteVolume);
   const previous=state.coins;state.coins=new Map();
   for(const x of state.universe.slice(0,MAX_COINS)){const old=previous.get(x.symbol);/* reuse the object so in-flight candle jobs keep writing to the live coin */
-    if(old){Object.assign(old,x,{updatedAt:Date.now()});state.coins.set(x.symbol,old);}
-    else state.coins.set(x.symbol,{...x,frames:{},openInterest:null,oiRank:null,updatedAt:Date.now(),divergence:"NONE"});}
+    if(old){Object.assign(old,x,{updatedAt:Date.now(),tickAt:Date.now()});state.coins.set(x.symbol,old);}
+    else state.coins.set(x.symbol,{...x,frames:{},openInterest:null,oiRank:null,updatedAt:Date.now(),tickAt:Date.now(),divergence:"NONE"});}
   rankCoins();state.lastUpdate=Date.now();state.liveMarkets=state.coins.size;dirty=true;
   /* new listings: a symbol we have never seen before (first load only seeds the set, so a restart never re-announces) */
   const fresh=[];for(const c of state.coins.values())if(!seen.has(c.symbol)){seen.add(c.symbol);if(universeReady)fresh.push({symbol:c.symbol,base:c.base,price:c.price,quoteVolume:c.quoteVolume,at:Date.now()});}
@@ -83,7 +86,7 @@ async function refreshUniverse(){
 async function refreshTickers(){
   const rows=await get("/api/v3/ticker/24hr",40),stats=new Map(rows.map(t=>[t.symbol,t])),now=Date.now();
   for(const c of state.coins.values()){const t=stats.get(c.symbol);if(t){Object.assign(c,tickerMap(t),{updatedAt:now,tickAt:now});applyTick(c,now);}}
-  rankCoins();state.lastUpdate=now;broadcastMarket();
+  rankCoins();state.lastUpdate=now;dirty=true;
   try{alerts.evaluate();}catch(e){logErr(e);}}
 
 /* ---- MEXC futures open interest ------------------------------------------------------------- */

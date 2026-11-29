@@ -19,8 +19,8 @@ export function createAlerts(ctx){
   const durable=!!(process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH);
   const SITE=(process.env.PUBLIC_URL||(process.env.RAILWAY_PUBLIC_DOMAIN?"https://"+process.env.RAILWAY_PUBLIC_DOMAIN:"")).replace(/\/$/,"");
   const TG_API=(process.env.TELEGRAM_API_URL||"https://api.telegram.org").replace(/\/$/,"");
-  let db={rules:[],subs:[],log:[],vapid:null};
-  try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={...db,...d,rules:d.rules||[],subs:d.subs||[],log:d.log||[]};}catch{}
+  let db={rules:[],subs:[],log:[],vapid:null,settings:{futuresOnly:false}};
+  try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={...db,...d,rules:d.rules||[],subs:d.subs||[],log:d.log||[],settings:{futuresOnly:false,...(d.settings||{})}};}catch{}
   let saveT=null;
   function save(){if(saveT)return;saveT=setTimeout(()=>{saveT=null;try{fs.mkdirSync(DIR,{recursive:true});const tmp=FILE+".tmp";fs.writeFileSync(tmp,JSON.stringify(db));fs.renameSync(tmp,FILE);}catch(e){logErr(e);}},300);}
 
@@ -90,7 +90,7 @@ export function createAlerts(ctx){
     const now=Date.now(),all=[...coins().values()];
     for(const r of db.rules){if(!r.enabled)continue;const set=new Set(r.symbols),hits=[];
       for(const c of all){
-        if(!inScope(r,c,set)||(c.quoteVolume||0)<r.minQuoteVolume||(r.futuresOnly&&!c.hasFutures))continue;
+        if(!inScope(r,c,set)||(c.quoteVolume||0)<r.minQuoteVolume||((r.futuresOnly||db.settings.futuresOnly)&&!c.hasFutures))continue;
         const f=c.frames[r.tf];if(!f||!f.closes||!f.closes.length)continue;
         const key=r.id+"|"+c.symbol,st=mem.get(key);
         if(r.mode==="live"){
@@ -158,8 +158,10 @@ export function createAlerts(ctx){
     fails.delete(ip);next();
   }
   setInterval(()=>{const n=Date.now();for(const[k,v]of fails)if(n>v.reset)fails.delete(k);},60000).unref();
-  const status=()=>({rules:db.rules,log:db.log.slice(0,40),telegram:{configured:tgConfigured(),last:last.telegram},whatsapp:{configured:waConfigured(),last:last.whatsapp},push:{subscribers:db.subs.length,last:last.push,ok:pushOk},durable,ready:ready(),site:SITE});
+  const status=()=>({settings:db.settings,rules:db.rules,log:db.log.slice(0,40),telegram:{configured:tgConfigured(),last:last.telegram},whatsapp:{configured:waConfigured(),last:last.whatsapp},push:{subscribers:db.subs.length,last:last.push,ok:pushOk},durable,ready:ready(),site:SITE});
   app.get("/api/push/key",(_q,res)=>res.json({key:vapid.publicKey}));
+  /* master switch (also driven by the "Futures only" toggle on the screener): applies to every alert */
+  app.put("/api/alerts/settings",auth,(req,res)=>{db.settings.futuresOnly=!!req.body?.futuresOnly;save();res.json({ok:true,...status()});});
   app.get("/api/alerts",auth,(_q,res)=>res.json(status()));
   app.post("/api/alerts/rules",auth,(req,res)=>{try{if(db.rules.length>=30)throw Error("Maximum 30 alerts — delete one first.");const r=clean(req.body);db.rules.push(r);save();res.json({ok:true,rule:r,...status()});}catch(e){res.status(400).json({error:e.message});}});
   app.put("/api/alerts/rules/:id",auth,(req,res)=>{try{const i=db.rules.findIndex(r=>r.id===req.params.id);if(i<0)return res.status(404).json({error:"Alert not found."});const old=db.rules[i],b=req.body||{};

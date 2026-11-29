@@ -21,6 +21,9 @@ async function load(){
   try{data=await api("/api/alerts");}
   catch(e){if(e.status===401){pin="";try{localStorage.removeItem("nvx-pin");}catch{}return renderLogin(e.message);}return renderLogin(e.message,e.locked);}
   if(!data.rules.length){try{const b=JSON.parse(localStorage.getItem("nvx-alert-backup")||"[]");if(b.length){const r=await api("/api/alerts/restore","POST",{rules:b});data=r;if(r.restored)msg="Restored "+r.restored+" alert"+(r.restored>1?"s":"")+" from this device after a server restart.";}}catch{}}
+  if(window.NvxFutures&&data.settings&&data.settings.futuresOnly!==NvxFutures.get()){
+    if(NvxFutures.dirty()){try{data=await api("/api/alerts/settings","PUT",{futuresOnly:NvxFutures.get()});NvxFutures.clean();}catch{}}   /* toggled on the screener before the PIN was entered: local choice wins once */
+    else NvxFutures.set(data.settings.futuresOnly,true);}
   backup();render();}
 
 function renderLogin(err,locked){
@@ -39,7 +42,8 @@ function ruleLine(r){
 function deliveryHtml(){
   const t=data.telegram,p=data.push,sup=window.NvxPWA?NvxPWA.support():{ok:false,why:"Loading…"};
   const last=x=>x&&x.at?(x.ok?"last send OK ":"last send FAILED: "+esc(x.error)+" ")+new Date(x.at).toLocaleTimeString():"";
-  return '<div class="al-card"><div class="alert-row"><div><b>Telegram</b><small>'+(t.configured?"Configured · "+(last(t.last)||"no alert sent yet"):"Not configured — set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Railway")+'</small></div><button class="btn" id="al-test-tg"'+(t.configured?"":" disabled")+'>Send test</button></div>'+
+  const fo=!!(data.settings&&data.settings.futuresOnly);
+  return '<div class="al-card"><div class="alert-row"><div><b>Futures coins only</b><small>Applies to ALL alerts and to the screener (same switch as the “Futures only” button)</small></div><label class="sw"><input type="checkbox" id="al-fut"'+(fo?" checked":"")+'><i></i></label></div><div class="alert-row"><div><b>Telegram</b><small>'+(t.configured?"Configured · "+(last(t.last)||"no alert sent yet"):"Not configured — set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Railway")+'</small></div><button class="btn" id="al-test-tg"'+(t.configured?"":" disabled")+'>Send test</button></div>'+
     '<div class="alert-row"><div><b>Notifications on this device</b><small id="al-push-state">'+(sup.ok?(p.subscribers+" device"+(p.subscribers===1?"":"s")+" subscribed"):esc(sup.why))+(p.last&&p.last.at&&!p.last.ok?" · last push failed: "+esc(p.last.error):"")+'</small></div><span class="al-btns"><button class="btn" id="al-push-on"'+(sup.ok?"":" disabled")+'>Enable</button><button class="btn" id="al-push-test">Test</button></span></div>'+
     (window.NvxPWA&&!NvxPWA.standalone()?'<div class="alert-row"><div><b>Install as an app</b><small>'+(NvxPWA.isIOS?"Share ▸ Add to Home Screen (needed for iPhone notifications)":"Adds NORDVEX to your home screen / desktop")+'</small></div><button class="btn" id="al-install">'+(NvxPWA.isIOS?"How?":"Install")+'</button></div>':"")+
     (data.durable?"":'<p class="muted tiny">Alerts are stored on the server’s disk and re-sent from this device after every redeploy, so open this panel once after an update. A Railway Volume (variable DATA_DIR) makes them permanent.</p>')+"</div>";}
@@ -98,6 +102,7 @@ function bind(){
     row.querySelector('[data-act="edit"]').onclick=()=>{editing=id;draft=null;msg="";render();$("al-form").scrollIntoView({behavior:"smooth",block:"start"});};
     row.querySelector('[data-act="del"]').onclick=async()=>{if(!confirm("Delete this alert?"))return;try{data=await api("/api/alerts/rules/"+id,"DELETE");if(editing===id)editing=null;backup();msg="Alert deleted.";render();}catch(err){setMsg(err.message,false);}};});
   root().querySelectorAll(".al-log-row").forEach(n=>n.onclick=()=>{$("alert-modal").classList.remove("open");if(window.openDetail)openDetail(n.dataset.symbol);});
+  $("al-fut").onchange=async e=>{const v=e.target.checked;try{data=await api("/api/alerts/settings","PUT",{futuresOnly:v});if(window.NvxFutures)NvxFutures.set(v,true);msg=v?"Alerts and screener now show futures coins only.":"Futures filter off — all MEXC coins.";msgOk=true;render();}catch(err){setMsg(err.message,false);e.target.checked=!v;}};
   const tg=$("al-test-tg");if(tg)tg.onclick=async()=>{tg.disabled=true;setMsg("Sending Telegram test…");try{const d=await api("/api/alerts/test","POST",{channel:"telegram"});setMsg(d.message);load2();}catch(e){setMsg(e.message,false);}tg.disabled=false;};
   const on=$("al-push-on");if(on)on.onclick=async()=>{on.disabled=true;try{
       const sub=await NvxPWA.currentSub();

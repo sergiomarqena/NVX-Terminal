@@ -4,15 +4,15 @@
 @keyframes panelShimmer{0%{background-position:-180% 0}100%{background-position:180% 0}}
 @keyframes rowFlash{0%{background:#17372f}100%{background:transparent}}
 @keyframes onlineGlow{0%,100%{box-shadow:0 0 0 0 #00cf9100}50%{box-shadow:0 0 9px 1px #00cf9144}}
-.plot-dot{transform-box:fill-box;transform-origin:center;animation:livePulse 2.8s ease-in-out infinite}
-.plot-dot:nth-of-type(3n){animation-delay:.4s}.plot-dot:nth-of-type(4n){animation-delay:.9s}
+.plot-dot{transform-box:fill-box;transform-origin:center}
+
 .connection.live i{animation:onlineGlow 2.2s ease-in-out infinite}
 .metric-card{position:relative;overflow:hidden;transition:border-color .18s ease,transform .18s ease}
 .metric-card:hover{border-color:#46566b;transform:translateY(-1px)}
 .btn,.chip,.coin-cell,.star{transition:background .16s ease,color .16s ease,border-color .16s ease,transform .16s ease}
 .btn:active,.chip:active{transform:scale(.97)}
 .rsi-cell i span,.mini-bars i b,.zonebar span{transition:width .45s cubic-bezier(.2,.8,.2,1)}
-tr{animation:rowFlash .8s ease}
+
 .plot-wrap{background-image:radial-gradient(ellipse at 50% 0%,#19223144,transparent 60%)}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
 
@@ -116,3 +116,4 @@ footer a{color:#7f95b8}
 .al-also-box{margin:6px 0 12px;padding:10px;border:1px dashed #33425a;border-radius:9px}.al-also-box small{color:var(--muted);font-size:10px;margin-left:4px}
 .al-also{display:grid;grid-template-columns:1fr 1fr 78px 38px;gap:6px;margin:8px 0}.al-also select,.al-also input{width:100%;font-size:13px;padding:8px}.al-also .btn{padding:6px 0}
 #f-also-add{margin-top:2px}
+.btn.toggle.on{background:#12304f;border-color:#4a7bf7;color:#fff}
