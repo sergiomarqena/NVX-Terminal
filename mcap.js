@@ -10,7 +10,7 @@ export function createMcap({logErr=()=>{}}={}){
   const PAPRIKA=(process.env.COINPAPRIKA_URL||"https://api.coinpaprika.com/v1").replace(/\/$/,"");
   const KEY=process.env.COINGECKO_API_KEY||"";
   const PAGES=Math.max(1,Math.min(20,Number(process.env.MCAP_PAGES||8)));          // 250 coins per page
-  const GAP=Math.max(0,Number(process.env.MCAP_PAGE_GAP_MS??7000));                  // free CoinGecko tier is ~10-30 calls/min
+  const GAP=Math.max(0,Number(process.env.MCAP_PAGE_GAP_MS??12000));                  // free CoinGecko tier is ~10-30 calls/min
   const EVERY=Math.max(5,Number(process.env.MCAP_REFRESH_MIN||30))*60000;
   let table=new Map();                                                                // TICKER -> [{supply,price,mcap,rank,name}]
   const st={source:null,count:0,updatedAt:0,nextAt:0,everyMs:EVERY,error:null,running:false,pages:0};
@@ -43,8 +43,11 @@ export function createMcap({logErr=()=>{}}={}){
     try{
       let res,src="CoinGecko";
       try{res=await fromGecko();}catch(e){logErr(new Error("MCAP CoinGecko: "+e.message));src="CoinPaprika";res=await fromPaprika();}
+      /* CoinGecko's free tier rate-limits long paging: fill whatever it did not deliver from CoinPaprika, then from the previous table */
+      if(res.partial&&src==="CoinGecko"){try{const pp=await fromPaprika();for(const[k,v]of pp.m)if(!res.m.has(k))res.m.set(k,v);src="CoinGecko + CoinPaprika";}catch(e){logErr(new Error("MCAP CoinPaprika fill: "+e.message));}}
+      if(res.partial)for(const[k,v]of table)if(!res.m.has(k))res.m.set(k,v);
       /* never replace a good table with a clearly worse one (e.g. a 429 on page 2) */
-      if(res.m.size>=Math.min(200,table.size)||!table.size){table=res.m;st.source=src;st.count=res.m.size;st.pages=res.pages;st.updatedAt=Date.now();st.error=res.partial?"partial refresh (rate limited)":null;}
+      if(res.m.size>=Math.min(200,table.size)||!table.size){table=res.m;st.source=src;st.count=res.m.size;st.pages=res.pages;st.updatedAt=Date.now();st.error=res.partial?"CoinGecko rate-limited — gaps filled from "+(src.includes("Paprika")?"CoinPaprika":"previous data"):null;}
     }catch(e){st.error=String(e.message||e);logErr(new Error("MCAP: "+st.error));}
     finally{st.running=false;st.nextAt=Date.now()+(st.updatedAt?EVERY:120000);}
   }
