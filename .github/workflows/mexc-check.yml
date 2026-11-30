@@ -1,0 +1,15 @@
+name: MEXC reachability check
+on:
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Can GitHub's servers reach MEXC?
+        run: |
+          probe() { code=$(curl -s -o /tmp/out -w "%{http_code}" -m 20 "$2"); echo "$1 -> HTTP $code, $(wc -c </tmp/out) bytes"; head -c 160 /tmp/out; echo; }
+          probe "spot ping            " "https://api.mexc.com/api/v3/ping"
+          probe "spot 24h tickers     " "https://api.mexc.com/api/v3/ticker/24hr"
+          probe "spot 5m klines (BTC) " "https://api.mexc.com/api/v3/klines?symbol=BTCUSDT&interval=5m&limit=5"
+          probe "futures tickers      " "https://contract.mexc.com/api/v1/contract/ticker"
+          echo "Runner region hint:"; curl -s -m 10 https://ipinfo.io/country || true
