@@ -1,0 +1,8 @@
+{
+  "name": "NORDVEX RSI Screener",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
+  "forwardPorts": [8080],
+  "portsAttributes": { "8080": { "label": "NORDVEX screener", "onAutoForward": "openBrowser" } },
+  "postCreateCommand": "npm install --omit=dev",
+  "postAttachCommand": "pgrep -f 'node server.js' >/dev/null || (nohup node server.js > /tmp/nordvex.log 2>&1 &)"
+}

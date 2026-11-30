@@ -6,3 +6,6 @@
 4. Phone: also run `phone-link-windows.bat` and open the https://...trycloudflare.com address it prints (the address changes every time).
 
 Alerts and Telegram work only while the PC is on and the black window stays open.
+
+## No PC? Run it in GitHub Codespaces (works from a phone/tablet browser)
+Repo > branch `local-run` > green **Code** button > **Codespaces** > **Create codespace on local-run**. Wait until it opens, then open the **Ports** tab and tap the globe icon next to port 8080. It starts the screener by itself (no keys needed; alerts stay off). The codespace sleeps after ~30 minutes without activity; reopen it to wake the site.
