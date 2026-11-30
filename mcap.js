@@ -9,6 +9,8 @@ export function createMcap({logErr=()=>{}}={}){
   const GECKO=(process.env.COINGECKO_URL||"https://api.coingecko.com/api/v3").replace(/\/$/,"");
   const PAPRIKA=(process.env.COINPAPRIKA_URL||"https://api.coinpaprika.com/v1").replace(/\/$/,"");
   const KEY=process.env.COINGECKO_API_KEY||"";
+  const CMC=(process.env.COINMARKETCAP_URL||"https://pro-api.coinmarketcap.com").replace(/\/$/,""),CMC_KEY=process.env.COINMARKETCAP_API_KEY||"";
+  const CMC_LIMIT=Math.max(200,Math.min(5000,Number(process.env.CMC_LIMIT||2000)));              // 1 credit per 200 coins; the free plan has 10,000 credits a month
   const PAGES=Math.max(1,Math.min(20,Number(process.env.MCAP_PAGES||8)));          // 250 coins per page
   const GAP=Math.max(0,Number(process.env.MCAP_PAGE_GAP_MS??12000));                  // free CoinGecko tier is ~10-30 calls/min
   const EVERY=Math.max(5,Number(process.env.MCAP_REFRESH_MIN||30))*60000;
@@ -32,6 +34,14 @@ export function createMcap({logErr=()=>{}}={}){
     if(!pages)throw lastErr||new Error("CoinGecko returned nothing");
     return{m,pages,partial:!!lastErr};
   }
+  /* CoinMarketCap (needs COINMARKETCAP_API_KEY): the whole top list in ONE call, so no paging and no rate-limit trouble */
+  async function fromCmc(){
+    const j=await json(CMC+"/v1/cryptocurrency/listings/latest?start=1&limit="+CMC_LIMIT+"&convert=USD&sort=market_cap",{"X-CMC_PRO_API_KEY":CMC_KEY});
+    const rows=j&&j.data;if(!Array.isArray(rows)||!rows.length)throw new Error(String(j&&j.status&&j.status.error_message||"unexpected CoinMarketCap reply"));
+    const m=new Map();
+    for(const r of rows){const q=r.quote&&r.quote.USD||{},price=num(q.price),mcap=num(q.market_cap)||num(r.circulating_supply)*price;add(m,r.symbol,{mcap,price,rank:num(r.cmc_rank),name:r.name});}
+    return{m,pages:1,partial:false};
+  }
   async function fromPaprika(){
     const rows=await json(PAPRIKA+"/tickers?quotes=USD"),m=new Map();
     if(!Array.isArray(rows))throw new Error("unexpected CoinPaprika reply");
@@ -42,14 +52,15 @@ export function createMcap({logErr=()=>{}}={}){
     if(st.running)return;st.running=true;
     try{
       let res,src="CoinGecko";
-      try{res=await fromGecko();}catch(e){logErr(new Error("MCAP CoinGecko: "+e.message));src="CoinPaprika";res=await fromPaprika();}
+      if(CMC_KEY){try{res=await fromCmc();src="CoinMarketCap";}catch(e){logErr(new Error("MCAP CoinMarketCap: "+e.message));}}
+      if(!res){try{res=await fromGecko();}catch(e){logErr(new Error("MCAP CoinGecko: "+e.message));src="CoinPaprika";res=await fromPaprika();}}
       /* CoinGecko's free tier rate-limits long paging: fill whatever it did not deliver from CoinPaprika, then from the previous table */
       if(res.partial&&src==="CoinGecko"){try{const pp=await fromPaprika();for(const[k,v]of pp.m)if(!res.m.has(k))res.m.set(k,v);src="CoinGecko + CoinPaprika";}catch(e){logErr(new Error("MCAP CoinPaprika fill: "+e.message));}}
       if(res.partial)for(const[k,v]of table)if(!res.m.has(k))res.m.set(k,v);
       /* never replace a good table with a clearly worse one (e.g. a 429 on page 2) */
-      if(res.m.size>=Math.min(200,table.size)||!table.size){table=res.m;st.source=src;st.count=res.m.size;st.pages=res.pages;st.updatedAt=Date.now();st.error=res.partial?"CoinGecko rate-limited — gaps filled from "+(src.includes("Paprika")?"CoinPaprika":"previous data"):null;}
+      if(res.m.size>=Math.min(200,table.size)||!table.size){table=res.m;st.source=src;st.everyMs=src==="CoinMarketCap"?Math.max(EVERY,3600000):EVERY;st.count=res.m.size;st.pages=res.pages;st.updatedAt=Date.now();st.error=res.partial?"CoinGecko rate-limited — gaps filled from "+(src.includes("Paprika")?"CoinPaprika":"previous data"):null;}
     }catch(e){st.error=String(e.message||e);logErr(new Error("MCAP: "+st.error));}
-    finally{st.running=false;st.nextAt=Date.now()+(st.updatedAt?EVERY:120000);}
+    finally{st.running=false;st.nextAt=Date.now()+(st.updatedAt?st.everyMs:120000);}
   }
   function start(){const loop=async()=>{await refresh();setTimeout(loop,Math.max(1000,st.nextAt-Date.now())).unref();};loop();}
   /* best candidate for a MEXC base asset: price within 0.5x-2x of the MEXC price, otherwise nothing (wrong match is worse than no data) */
