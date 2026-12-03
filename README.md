@@ -51,6 +51,11 @@ Railway variables:
 
 Install: Android/desktop Chrome show an **Install** button; on iPhone use Share > Add to Home Screen, open the app from the home screen, then tap *Enable* in the Alerts panel (iOS only allows push for installed web apps).
 
+## Golden Watchlist, hover card, Day / Night theme
+- **Golden Watchlist** - every coin one of your alerts fires on is saved on the server at that moment (alert option "Add to Golden Watchlist", on by default), with the time, alert name, RSI and price. The panel under the chart shows the move since then, peak and dip. Reading is public; removing coins, clearing, the auto-remove setting and manual adds need `ALERT_PIN`. Stored in `DATA_DIR/alerts.json` (mount a volume there to keep it across restarts). API: `GET/DELETE /api/golden`, `POST/DELETE /api/golden/:symbol`.
+- **Hover card** - point at a dot on the heatmap (mouse): price, change of the running candle, market cap, open interest, RSI change and every timeframe's RSI. Data from `GET /api/coin/:symbol/extra?tf=`.
+- **Day / Night** - toolbar button, remembered per device. `public/theme-light.css` is generated from `styles.css` by `tools/gen-light-theme.mjs` (`npm i --no-save postcss && node tools/gen-light-theme.mjs`); hand-written Day rules go in `tools/light-extra.css`. Run the generator again after changing `styles.css`.
+
 ## Endpoints
 - GET /api/health
 - GET /api/config

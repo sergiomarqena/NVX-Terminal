@@ -138,3 +138,34 @@ footer a{color:#7f95b8}
 .tl-foot{margin-top:10px;font-size:11px}
 .al-pill{font-size:10px;font-weight:700;padding:4px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}.al-pill.on{background:#12304f;border-color:#4a7bf7;color:#fff}
 @media(max-width:700px){.subbar{padding:10px 12px 0}.filter-row{width:100%}.filter-row label{flex:1 1 30%}.filter-row select{min-width:0;width:100%}.filter-row .btn{flex:1 1 100%}.tl-chip{width:100%;justify-content:center}.tl-row{flex-direction:column;align-items:flex-start;gap:4px}.tl-when{text-align:left}}
+/* ---- alert tags, Golden Watchlist, hover card ---- */
+.al-hint{font-style:normal;font-size:9px;color:#7f8da1;border:1px solid #343d4a;border-radius:4px;padding:1px 5px;margin-left:4px;vertical-align:middle;letter-spacing:.4px;text-transform:uppercase}
+.al-tag{display:inline-block;font-size:8.5px;font-weight:800;letter-spacing:.6px;padding:2px 6px;border-radius:4px;margin-left:6px;vertical-align:middle}
+.al-tag.vol{background:#12304f;color:#9fc0ff;border:1px solid #2f5e9e}
+.al-tag.gold{background:#3a2a07;color:#ffca58;border:1px solid #8a6a1b}
+.al-form label.al-gold{margin-top:0}.al-gold span b{color:#ffca58}
+.chip-gold{border-color:#6b5316;color:#ffca58}.chip-gold:hover{border-color:#ffca58}.chip-gold.active{background:#ffca58;border-color:#ffca58;color:#2a1d00}
+.btn-gold{border-color:#6b5316;color:#ffca58}.btn-gold:hover{border-color:#ffca58}
+.golden-panel{border-color:#4d3d12}.golden-panel .panel-heading h2{display:flex;align-items:center;gap:7px;margin:0 0 4px}
+.g-star{color:#ffca58}.g-count{background:#3a2a07;color:#ffca58;border:1px solid #6b5316;border-radius:10px;font-size:10px;padding:1px 8px}
+.g-tools{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.g-tools label{display:flex;gap:5px;align-items:center;color:var(--muted);font-size:11px}.g-tools select{padding:6px}
+.golden-panel.collapsed .panel-heading{border-bottom:0}
+.g-empty{margin:0;padding:22px 16px;text-align:center;color:var(--muted);font-size:12px;line-height:1.7}.g-empty small{font-size:10px}
+.g-scroll{overflow:auto;max-height:340px}
+.g-table{min-width:900px}.g-table th,.g-table td{padding:8px 10px}.g-table td:first-child,.g-table th:first-child{color:var(--text)}.g-table th:nth-child(3),.g-table td:nth-child(3){text-align:left}
+.g-table tbody tr{cursor:pointer}.g-table tbody tr:hover{background:#171d27}.g-table tr.g-new{background:linear-gradient(90deg,#2a2209,#11151c)}
+.g-coin b{font-size:12px}.g-x{font-size:9px;font-weight:700;color:#ffca58;background:#3a2a07;border-radius:8px;padding:1px 6px;margin-left:4px}.g-x.man{color:#9fb0c6;background:#202630}
+.g-when b,.g-rule b{display:block;font-weight:600;font-size:11px}.g-when small,.g-rule small{display:block;color:var(--muted);font-size:9px;margin-top:2px}
+.g-del{border:0;background:none;color:#7d8a9c;cursor:pointer;font-size:13px;padding:2px 6px;border-radius:5px}.g-del:hover{color:#ff4568;background:#2a1820}
+.plot-label.gold{fill:#ffca58;font-weight:700}
+.hover-card{position:fixed;z-index:40;width:236px;background:#121821;border:1px solid #384353;border-radius:10px;padding:11px 12px 12px;box-shadow:0 12px 34px rgba(0,0,0,.55);pointer-events:none;font-size:12px}
+.hover-card[hidden]{display:none}
+.hc-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px}.hc-head b{font-size:14px;margin-right:4px}.hc-name{color:var(--muted);font-size:11px}.hc-rsi{font-size:15px;font-weight:800}
+.hc-rows>div{display:flex;justify-content:space-between;padding:3px 0;color:var(--muted)}.hc-rows b{color:var(--text);font-weight:600}.hc-rows b.pos{color:#19c992}.hc-rows b.neg{color:#ff526c}
+.hc-chips{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin-top:9px}
+.hc-chip{border-radius:6px;padding:4px 0 5px;text-align:center;background:#2b3442;color:#dce3ee}.hc-chip small{display:block;font-size:9px;opacity:.9}.hc-chip b{font-size:12px}.hc-chip.cur{outline:2px solid #8d9aab;outline-offset:1px}
+.hc-chip.z-overbought{background:#e1425f;color:#fff}.hc-chip.z-strong{background:#d98a22;color:#fff}.hc-chip.z-weak,.hc-chip.z-oversold{background:#1d9d90;color:#fff}.hc-chip.z-none{opacity:.55}
+.hc-rsi.z-overbought{color:#ff4568}.hc-rsi.z-strong{color:#f2a23b}.hc-rsi.z-weak,.hc-rsi.z-oversold{color:#25c4b7}.hc-rsi.z-neutral{color:#a3afbf}
+.hc-gold{margin-top:8px;color:#ffca58;font-size:10px;font-weight:700}
+@media(max-width:650px){.g-tools{width:100%}.hover-card{display:none}}
+.g-table tbody td{background:transparent}

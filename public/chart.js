@@ -16,20 +16,24 @@ const kfmt=n=>n>=1e9?(n/1e9).toFixed(2)+"B":n>=1e6?(n/1e6).toFixed(2)+"M":n>=1e3
 function legend(){const el=document.getElementById("vma-val");if(!el||!cache.length)return;const last=cache[cache.length-1],m=smaData(cache.slice(-volLen),volLen).pop();el.textContent="Vol "+kfmt(last.volume)+(m&&m.value?" · MA "+kfmt(m.value)+" ("+(last.volume/m.value).toFixed(2)+"×)":"");}
 const local=t=>new Date(t*1000);
 const precisionFor=p=>p>0?Math.max(2,Math.min(10,4-Math.floor(Math.log10(p)))):2;
-const baseOpts=(h)=>({autoSize:true,layout:{background:{type:"solid",color:"#0d1219"},textColor:"#8d9aab",fontSize:11,attributionLogo:false},
-  grid:{vertLines:{color:"#161e29"},horzLines:{color:"#161e29"}},crosshair:{mode:0},rightPriceScale:{borderColor:"#232d3a"},
+/* chart colours follow the Day / Night theme */
+const pal=()=>document.documentElement.getAttribute("data-theme")==="light"?{bg:"#ffffff",text:"#586579",grid:"#e8edf4",border:"#d2dae6",rsi:"#2f62d6",ma:"#d08a00"}:{bg:"#0d1219",text:"#8d9aab",grid:"#161e29",border:"#232d3a",rsi:"#8fb2ff",ma:"#f5b83d"};
+const baseOpts=(h)=>({autoSize:true,layout:{background:{type:"solid",color:pal().bg},textColor:pal().text,fontSize:11,attributionLogo:false},
+  grid:{vertLines:{color:pal().grid},horzLines:{color:pal().grid}},crosshair:{mode:0},rightPriceScale:{borderColor:pal().border},
   localization:{timeFormatter:t=>local(t).toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false})},
-  timeScale:{borderColor:"#232d3a",timeVisible:true,secondsVisible:false,rightOffset:4,tickMarkFormatter:(t,type)=>{const d=local(t);return type>=3?d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",hour12:false}):type===2?d.toLocaleDateString([],{month:"short",day:"numeric"}):type===1?d.toLocaleDateString([],{month:"short"}):String(d.getFullYear());}}});
+  timeScale:{borderColor:pal().border,timeVisible:true,secondsVisible:false,rightOffset:4,tickMarkFormatter:(t,type)=>{const d=local(t);return type>=3?d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",hour12:false}):type===2?d.toLocaleDateString([],{month:"short",day:"numeric"}):type===1?d.toLocaleDateString([],{month:"short"}):String(d.getFullYear());}}});
 
+function retheme(){const p=pal();for(const c of[priceChart,rsiChart]){try{c&&c.applyOptions({layout:{background:{type:"solid",color:p.bg},textColor:p.text},grid:{vertLines:{color:p.grid},horzLines:{color:p.grid}},rightPriceScale:{borderColor:p.border},timeScale:{borderColor:p.border}});}catch{}}try{rSeries&&rSeries.applyOptions({color:p.rsi});mSeries&&mSeries.applyOptions({color:p.ma});}catch{}}
+window.NvxChartTheme=retheme;
 function destroy(){clearInterval(timer);timer=null;token++;for(const c of[priceChart,rsiChart]){try{c&&c.remove();}catch{}}priceChart=rsiChart=cSeries=vSeries=mSeries=rSeries=null;lastTime=0;cache=[];}
 function build(box){
   box.innerHTML='<div class="chart-bar"><b id="chart-title"></b><span class="vma"><i></i><label>Vol MA <input id="vma-len" type="number" inputmode="numeric" min="2" max="200" value="'+volLen+'"></label><span id="vma-val"></span></span><span class="ivs">'+IVS.map(v=>'<button class="iv" data-iv="'+v+'">'+v+"</button>").join("")+'</span></div><div class="chart-wrap"><div id="chart-price"></div><div id="chart-rsi"></div><div class="chart-msg" id="chart-msg">Loading chart…</div></div>';
   const pe=box.querySelector("#chart-price"),re=box.querySelector("#chart-rsi"),L=window.LightweightCharts;
   priceChart=L.createChart(pe,{...baseOpts(),timeScale:{...baseOpts().timeScale,visible:false}});
   cSeries=priceChart.addCandlestickSeries({upColor:UP,downColor:DOWN,borderUpColor:UP,borderDownColor:DOWN,wickUpColor:UP,wickDownColor:DOWN,priceLineColor:"#7f8da1"});
-  vSeries=priceChart.addHistogramSeries({priceFormat:{type:"volume"},priceScaleId:"vol"});mSeries=priceChart.addLineSeries({color:"#f5b83d",lineWidth:2,priceScaleId:"vol",priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false,priceFormat:{type:"volume"}});priceChart.priceScale("vol").applyOptions({scaleMargins:{top:.82,bottom:0}});
-  rsiChart=L.createChart(re,{...baseOpts(),rightPriceScale:{borderColor:"#232d3a",scaleMargins:{top:.08,bottom:.08}}});
-  rSeries=rsiChart.addLineSeries({color:"#8fb2ff",lineWidth:2,priceLineVisible:false,lastValueVisible:true,autoscaleInfoProvider:()=>({priceRange:{minValue:0,maxValue:100}})});
+  vSeries=priceChart.addHistogramSeries({priceFormat:{type:"volume"},priceScaleId:"vol"});mSeries=priceChart.addLineSeries({color:pal().ma,lineWidth:2,priceScaleId:"vol",priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false,priceFormat:{type:"volume"}});priceChart.priceScale("vol").applyOptions({scaleMargins:{top:.82,bottom:0}});
+  rsiChart=L.createChart(re,{...baseOpts(),rightPriceScale:{borderColor:pal().border,scaleMargins:{top:.08,bottom:.08}}});
+  rSeries=rsiChart.addLineSeries({color:pal().rsi,lineWidth:2,priceLineVisible:false,lastValueVisible:true,autoscaleInfoProvider:()=>({priceRange:{minValue:0,maxValue:100}})});
   for(const[p,c,s]of[[70,"#ff4568",2],[50,"#5b6778",3],[30,"#25c4b7",2]])rSeries.createPriceLine({price:p,color:c,lineWidth:1,lineStyle:s,axisLabelVisible:p!==50,title:""});
   /* keep both panes scrolled/zoomed together */
   const link=(a,b)=>a.timeScale().subscribeVisibleLogicalRangeChange(r=>{if(syncing||!r)return;syncing=true;try{b.timeScale().setVisibleLogicalRange(r);}catch{}syncing=false;});

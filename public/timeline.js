@@ -37,7 +37,7 @@ function modal(){
   '</div><h3>Coins added / delisted</h3>';
   if(!T.events.length)h+='<p class="muted">No listing changes seen yet. This list fills in the moment MEXC adds or removes a USDT pair (checked every '+mmss(u.everyMs)+'). Tracking since '+clock(T.since)+'.</p>';
   else{
-    h+='<div class="tl-events">'+T.events.map(e=>{const live=window.coins&&coins.has(e.symbol);return '<div class="tl-ev '+e.type+'" '+(live?'data-symbol="'+esc(e.symbol)+'"':"")+'><i>'+(e.type==="added"?"＋":"−")+'</i><b>'+esc(e.base)+'</b><span>'+(e.type==="added"?"added to the list":"delisted / removed")+'</span><small><span data-ago="'+e.at+'">'+ago(nowS()-e.at)+"</span> · "+clock(e.at)+'</small></div>';}).join("")+'</div><p class="muted tl-foot">Tracking since '+clock(T.since)+' — changes made while the server was offline are not shown. Yellow-ringed dots on the chart were added in the last 24 hours.</p>';
+    h+='<div class="tl-events">'+T.events.map(e=>{const live=typeof coins!=="undefined"&&coins.has(e.symbol);return '<div class="tl-ev '+e.type+'" '+(live?'data-symbol="'+esc(e.symbol)+'"':"")+'><i>'+(e.type==="added"?"＋":"−")+'</i><b>'+esc(e.base)+'</b><span>'+(e.type==="added"?"added to the list":"delisted / removed")+'</span><small><span data-ago="'+e.at+'">'+ago(nowS()-e.at)+"</span> · "+clock(e.at)+'</small></div>';}).join("")+'</div><p class="muted tl-foot">Tracking since '+clock(T.since)+' — changes made while the server was offline are not shown. Yellow-ringed dots on the chart were added in the last 24 hours.</p>';
   }
   root.innerHTML=h;
   root.querySelectorAll("[data-symbol]").forEach(n=>n.onclick=()=>{$("tl-modal").classList.remove("open");if(window.openDetail)openDetail(n.dataset.symbol);});

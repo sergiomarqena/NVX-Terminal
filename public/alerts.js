@@ -31,8 +31,8 @@ function renderLogin(err,locked){
 
 function ruleLine(r){
   const cond=r.tf+" RSI "+(r.op==="above"?"↑ crosses above ":r.op==="below"?"↓ crosses below ":"crosses ")+r.level+" · "+(r.mode==="close"?"on bar close":"live")+(r.also&&r.also.length?"  AND  "+r.also.map(a=>a.tf+" RSI "+(a.op==="above"?"≥ ":"≤ ")+a.level).join("  AND  "):"");
-  const parts=[SCOPE[r.scope]+(r.scope==="symbols"?" ("+r.symbols.slice(0,6).join(", ")+(r.symbols.length>6?"…":"")+")":"")+(r.minMcap?" · MCAP ≥ $"+short(r.minMcap):"")+(r.maxMcap?" · MCAP ≤ $"+short(r.maxMcap):""),r.minQuoteVolume?"vol ≥ $"+Number(r.minQuoteVolume).toLocaleString():null,
-    r.vol.on?"volume ≥ "+(r.vol.mult!==1?r.vol.mult+"× ":"")+"avg("+r.vol.len+") on "+r.vol.tf:null,"cooldown "+r.cooldownMin+"m",
+  const parts=[SCOPE[r.scope]+(r.scope==="symbols"?" ("+r.symbols.slice(0,6).join(", ")+(r.symbols.length>6?"…":"")+")":"")+(r.minMcap?" · MCAP ≥ $"+short(r.minMcap):"")+(r.maxMcap?" · MCAP ≤ $"+short(r.maxMcap):""),r.minQuoteVolume?"24h trading volume ≥ $"+Number(r.minQuoteVolume).toLocaleString():null,
+    r.vol.on?"volume filter ON: closed "+r.vol.tf+" bar ≥ "+(r.vol.mult!==1?r.vol.mult+"× ":"")+"its "+r.vol.len+"-bar average":null,"cooldown "+r.cooldownMin+"m",
     [r.channels.telegram?"Telegram":null,r.channels.push?"notification":null,r.channels.whatsapp?"WhatsApp":null].filter(Boolean).join(" + ")||"in-page only"].filter(Boolean);
   return{cond,sub:parts.join(" · ")};}
 
@@ -47,7 +47,7 @@ function deliveryHtml(){
 
 const alsoRow=(a,i)=>'<div class="al-also" data-i="'+i+'"><select class="a-tf">'+opts(TFS,a.tf)+'</select><select class="a-op"><option value="above"'+(a.op==="above"?" selected":"")+'>RSI ≥</option><option value="below"'+(a.op==="below"?" selected":"")+'>RSI ≤</option></select><input class="a-lv" type="number" min="1" max="99" step="0.1" inputmode="decimal" value="'+a.level+'"><button type="button" class="btn a-x" title="Remove">×</button></div>';
 function formHtml(r){
-  r=r||{tf:"5m",op:"above",level:80,mode:"live",scope:"all",symbols:[],minQuoteVolume:100000,cooldownMin:30,vol:{on:false,tf:"5m",len:20,mult:1},channels:{telegram:true,push:true},name:"",also:[],minMcap:0,maxMcap:0};
+  r=r||{tf:"5m",op:"above",level:80,mode:"live",scope:"all",symbols:[],minQuoteVolume:100000,cooldownMin:30,vol:{on:false,tf:"5m",len:20,mult:1},channels:{telegram:true,push:true},golden:true,name:"",also:[],minMcap:0,maxMcap:0};
   return '<form id="al-form" class="al-form" autocomplete="off"><h3>'+(editing?"Edit alert":draft?"New alert (copy)":"New alert")+'</h3>'+
   '<label>Name (optional)<input id="f-name" maxlength="40" placeholder="e.g. 5m pump scanner" value="'+esc(r.name&&r.name!==ruleDefaultName(r)?r.name:"")+'"></label>'+
   '<div class="al-grid"><label>RSI timeframe<select id="f-tf">'+opts(TFS,r.tf)+'</select></label>'+
@@ -58,11 +58,12 @@ function formHtml(r){
   '<label>Min market cap ($, optional)<input id="f-minmc" type="number" min="0" inputmode="numeric" placeholder="e.g. 50000000" value="'+(r.minMcap||"")+'"></label>'+
   '<label>Max market cap ($, optional)<input id="f-maxmc" type="number" min="0" inputmode="numeric" placeholder="e.g. 1000000000" value="'+(r.maxMcap||"")+'"></label>'+
   '<label id="f-sym-wrap"'+(r.scope==="symbols"?"":" hidden")+'>Coin list<input id="f-symbols" placeholder="BTC, ETH, SOL" value="'+esc((r.symbols||[]).join(", "))+'"></label>'+
-  '<label>Min 24h volume ($)<input id="f-minvol" type="number" min="0" inputmode="numeric" value="'+r.minQuoteVolume+'"></label>'+
+  '<label title="Skips thin coins: the coin must have traded at least this much in the last 24 hours. This is NOT the bar-volume filter below.">Min 24h trading volume ($)<input id="f-minvol" type="number" min="0" inputmode="numeric" value="'+r.minQuoteVolume+'"></label>'+
   '<label>Cooldown per coin (min)<input id="f-cool" type="number" min="1" max="1440" inputmode="numeric" value="'+r.cooldownMin+'"></label></div>'+
   '<div class="al-also-box"><div><b>Also require</b> <small>optional — every extra condition must be true at the moment the alert triggers</small></div><div id="f-also">'+(r.also||[]).map(alsoRow).join("")+'</div><button type="button" class="btn" id="f-also-add"'+((r.also||[]).length>=3?" hidden":"")+'>＋ Add condition</button></div>'+
-  '<label class="al-check"><input type="checkbox" id="f-vol"'+(r.vol.on?" checked":"")+'> <span><b>Volume filter</b> — only alert when the last <em>closed</em> bar’s volume is above its average</span></label>'+
+  '<label class="al-check"><input type="checkbox" id="f-volon"'+(r.vol.on?" checked":"")+'> <span><b>Bar volume filter</b> <em class="al-hint">spike</em> — only alert when the last <em>closed</em> bar’s volume is above its own average (turn on to choose timeframe and strength)</span></label>'+
   '<div class="al-grid" id="f-vol-box"'+(r.vol.on?"":" hidden")+'><label>Volume timeframe<select id="f-voltf">'+opts(VTFS,r.vol.tf)+'</select></label><label>Average of last (bars)<input id="f-vollen" type="number" min="2" max="200" inputmode="numeric" value="'+r.vol.len+'"></label><label>Bar must be ≥ (× avg)<input id="f-volmult" type="number" min="0.1" max="20" step="0.1" inputmode="decimal" value="'+r.vol.mult+'"></label></div>'+
+  '<label class="al-check al-gold"><input type="checkbox" id="f-gold"'+(r.golden!==false?" checked":"")+'> <span><b>✦ Add to Golden Watchlist</b> — every coin this alert fires on is saved there with the time it was added</span></label>'+
   '<div class="al-checks"><span>Send to</span><label><input type="checkbox" id="f-tg"'+(r.channels.telegram?" checked":"")+'> Telegram</label><label><input type="checkbox" id="f-push"'+(r.channels.push?" checked":"")+'> Notification</label></div>'+
   '<div class="al-line"><button class="btn primary" id="f-save" type="submit">'+(editing?"Save changes":"Save alert")+'</button>'+(editing||draft?'<button type="button" class="btn" id="f-cancel">Cancel</button>':"")+"</div></form>";}
 const ruleDefaultName=r=>r.tf+" RSI "+(r.op==="above"?"crosses above ":r.op==="below"?"crosses below ":"crosses ")+r.level+(r.mode==="close"?" · bar close":" · live")+(r.vol&&r.vol.on?" · vol > "+(r.vol.mult!==1?r.vol.mult+"× ":"")+"avg("+r.vol.len+") "+r.vol.tf:"");
@@ -71,7 +72,7 @@ function render(){
   const rules=data.rules,log=data.log;
   root().innerHTML=deliveryHtml()+'<div id="al-msg" class="al-msg"></div>'+
     '<h3>Your alerts <span class="muted">('+rules.length+" of 30)</span></h3><p class=\"muted tiny\">Every alert runs on its own — create as many as you need (different timeframes, levels, coin lists).</p>"+
-    (rules.length?'<div class="al-rules">'+rules.map(r=>{const l=ruleLine(r);return '<div class="al-rule'+(r.enabled?"":" off")+'" data-id="'+r.id+'"><div class="al-rule-main"><b>'+esc(r.name)+'</b><div class="al-cond">'+esc(l.cond)+'</div><small>'+esc(l.sub)+'</small></div><div class="al-rule-btns"><label class="sw"><input type="checkbox" data-act="toggle"'+(r.enabled?" checked":"")+'><i></i></label><button class="btn" data-act="edit">Edit</button><button class="btn" data-act="dup" title="Copy this alert as a starting point">Copy</button><button class="btn" data-act="del">Delete</button></div></div>';}).join("")+"</div>":'<p class="muted">No alerts yet — create your first one below.</p>')+
+    (rules.length?'<div class="al-rules">'+rules.map(r=>{const l=ruleLine(r);return '<div class="al-rule'+(r.enabled?"":" off")+'" data-id="'+r.id+'"><div class="al-rule-main"><b>'+esc(r.name)+'</b>'+(r.vol&&r.vol.on?' <span class="al-tag vol">VOL FILTER ON</span>':"")+(r.golden!==false?' <span class="al-tag gold">✦ GOLDEN</span>':"")+'<div class="al-cond">'+esc(l.cond)+'</div><small>'+esc(l.sub)+'</small></div><div class="al-rule-btns"><label class="sw"><input type="checkbox" data-act="toggle"'+(r.enabled?" checked":"")+'><i></i></label><button class="btn" data-act="edit">Edit</button><button class="btn" data-act="dup" title="Copy this alert as a starting point">Copy</button><button class="btn" data-act="del">Delete</button></div></div>';}).join("")+"</div>":'<p class="muted">No alerts yet — create your first one below.</p>')+
     formHtml(editing?rules.find(r=>r.id===editing):draft)+
     '<h3>Recent alerts</h3>'+(log.length?'<div class="al-log">'+log.slice(0,15).map(x=>'<div class="al-log-row" data-symbol="'+esc(x.symbol)+'"><b>'+esc(x.base)+'</b><span>'+esc(x.tf)+" RSI "+(x.dir==="up"?"↑":"↓")+" "+Number(x.rsi).toFixed(1)+(x.volRatio!=null?" · vol "+x.volRatio+"×":"")+'</span><small>'+new Date(x.at).toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})+"</small></div>").join("")+"</div>":'<p class="muted">Nothing has fired yet.</p>');
   setMsg(msg,msgOk);bind();paintPushBtn();}
@@ -82,14 +83,14 @@ function paintAlso(list){$("f-also").innerHTML=list.map(alsoRow).join("");$("f-a
 function readForm(){
   const v=id=>$(id).value;
   return{name:v("f-name"),tf:v("f-tf"),op:v("f-op"),level:Number(v("f-level")),mode:v("f-mode"),scope:v("f-scope"),symbols:v("f-symbols"),minQuoteVolume:Number(v("f-minvol"))||0,cooldownMin:Number(v("f-cool"))||30,
-    vol:{on:$("f-vol").checked,tf:v("f-voltf"),len:Number(v("f-vollen"))||20,mult:Number(v("f-volmult"))||1},channels:{telegram:$("f-tg").checked,push:$("f-push").checked},minMcap:Number(v("f-minmc"))||0,maxMcap:Number(v("f-maxmc"))||0,also:readAlso(),enabled:true};}
+    vol:{on:$("f-volon").checked,tf:v("f-voltf"),len:Number(v("f-vollen"))||20,mult:Number(v("f-volmult"))||1},channels:{telegram:$("f-tg").checked,push:$("f-push").checked},golden:$("f-gold").checked,minMcap:Number(v("f-minmc"))||0,maxMcap:Number(v("f-maxmc"))||0,also:readAlso(),enabled:true};}
 
 function bind(){
   $("f-also-add").onclick=()=>{const l=readAlso();if(l.length<3){const tf=$("f-tf").value;l.push({tf:tf==="1h"?"4h":"1h",op:"above",level:60});paintAlso(l);}};
   $("f-also").querySelectorAll(".a-x").forEach(b=>b.onclick=()=>{const l=readAlso();l.splice(Number(b.closest(".al-also").dataset.i),1);paintAlso(l);});
   $("f-scope").onchange=()=>{$("f-sym-wrap").hidden=$("f-scope").value!=="symbols";};
-  $("f-vol").onchange=()=>{$("f-vol-box").hidden=!$("f-vol").checked;if($("f-vol").checked&&!editing)$("f-voltf").value=VTFS.includes($("f-tf").value)?$("f-tf").value:"1h";};
-  $("f-tf").onchange=()=>{if(!$("f-vol").checked&&VTFS.includes($("f-tf").value))$("f-voltf").value=$("f-tf").value;};
+  $("f-volon").onchange=()=>{$("f-vol-box").hidden=!$("f-volon").checked;if($("f-volon").checked&&!editing)$("f-voltf").value=VTFS.includes($("f-tf").value)?$("f-tf").value:"1h";};
+  $("f-tf").onchange=()=>{if(!$("f-volon").checked&&VTFS.includes($("f-tf").value))$("f-voltf").value=$("f-tf").value;};
   $("al-form").onsubmit=async e=>{e.preventDefault();const b=$("f-save");b.disabled=true;
     try{const body=readForm();if(editing){const old=data.rules.find(r=>r.id===editing);body.enabled=old?old.enabled:true;}
       data=await api(editing?"/api/alerts/rules/"+editing:"/api/alerts/rules",editing?"PUT":"POST",body);msg=editing?"Alert updated.":"Alert saved — it is watching the market now.";msgOk=true;editing=null;draft=null;backup();render();}
