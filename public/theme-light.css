@@ -127,7 +127,7 @@ html[data-theme="light"] .tab:hover{color:#0e141e}
 html[data-theme="light"] .tab.on{color:#0e141e;border-bottom-color:#2f7bff;background:#ffffff}
 html[data-theme="light"] .tab-gold.on{color:#9f6d00;border-bottom-color:#ffca58}
 html[data-theme="light"] .tab b{color:#faf6ed}
-html[data-theme="light"] .gz .panel{background:rgba(254,254,254,0.902)}
+html[data-theme="light"] .gz .panel{background:rgba(254,254,254,0.769)}
 html[data-theme="light"] .gz-chip{background:#f4f5f8;border:1px solid #d1d7de;color:#1d242e}
 html[data-theme="light"] .gz-chip.on{background:#171d28;color:#f0f2f6;border-color:#1e2736}
 html[data-theme="light"] .gz-chip.s-BUY{color:#118460}
@@ -159,3 +159,6 @@ html[data-theme="light"] .plot-wrap{background:#fbfcfe}
 html[data-theme="light"] .hover-card{box-shadow:0 12px 30px rgba(24,39,75,.22)}
 html[data-theme="light"] .topbar{box-shadow:0 1px 0 #d6dde8}
 html[data-theme="light"] .plot-zone{opacity:.9}
+/* Golden tab: solid green pills keep dark text in light theme (generator inverted it) */
+html[data-theme="light"] .gz-badge.s-BUY{background:#19c992;color:#04251c}
+html[data-theme="light"] .gz-chip.s-BUY.on{background:#19c992;color:#04251c;border-color:#19c992}

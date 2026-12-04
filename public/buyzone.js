@@ -8,7 +8,7 @@ const ago=ms=>{const s=Math.max(0,Math.floor(ms/1000));return s<60?"just now":s<
 const pct=v=>v==null||!isFinite(v)?"—":(v>=0?"+":"")+v.toFixed(2)+"%";
 const px=v=>v==null?"—":"$"+(typeof money==="function"?money(v):v);
 const note=(m)=>{if(window.NvxSound)NvxSound.toast("<b>"+esc(m)+"</b>",null,6000);};
-let D=null,filter="all",tab="screener",off=0,fx=null;
+let accent="70,200,255",D=null,filter="all",tab="screener",off=0,fx=null;
 const LABEL={BUY:"BEST BUY",WATCH:"WATCH",WAIT:"WAIT",EXTENDED:"EXTENDED · wait",AVOID:"AVOID"};
 
 /* ---------- tabs ---------- */
@@ -37,6 +37,7 @@ function inZone(r){return r.now!=null&&r.zone[0]!=null&&r.now>=r.zone[0]&&r.now<
 function render(){
   if(!D)return;
   const s=D.settings,items=D.items||[],c={BUY:0,WATCH:0,WAIT:0,EXTENDED:0,AVOID:0};items.forEach(r=>c[r.status]++);
+  accent=c.BUY?"40,224,168":"70,200,255";
   const tb=$("tab-bz");if(tb){tb.hidden=!c.BUY;tb.textContent=c.BUY;}
   $("gz-sub").textContent=s.enabled?"Coins from your alerts, scored on whether now is a sensible place to buy · refreshes every few seconds":"Engine is OFF — turn it on in Settings";
   $("gz-sum").innerHTML=[["all","All",items.length],["BUY","BEST BUY",c.BUY],["WATCH","Watch",c.WATCH],["WAIT","Wait",c.WAIT],["EXTENDED","Extended",c.EXTENDED],["AVOID","Avoid",c.AVOID]]
@@ -95,17 +96,60 @@ $("gz-save").onclick=async()=>{
 $("gz-defaults").onclick=async()=>{if(!confirm("Reset all Golden tab settings to the defaults?"))return;const d=await call("POST","/api/buyzone/settings/reset");if(d){await load();fillSettings();}};
 $("gz-reset").onclick=async()=>{if(!confirm("Delete the collected statistics? (Your alerts and watchlist are not touched.)"))return;const d=await call("DELETE","/api/buyzone/stats");if(d)load();};
 
-/* ---------- background animation (only runs while this tab is open) ---------- */
+/* ---------- background animation: the "reactor" from your reference video, redrawn as light canvas code ----------
+   calm rotating rings, then every 8 s a burst of radial lines + nodes and a scan line, then calm again.
+   Runs only while the Golden tab is open and the page is visible; turns green while a coin is in the BEST BUY zone. */
+const ease=x=>1-Math.pow(1-x,3);
 function startFx(){
-  const cv=$("gz-fx");if(!cv||fx||matchMedia("(prefers-reduced-motion: reduce)").matches)return;
-  const g=cv.getContext("2d");let W=0,H=0,P=[];
-  const size=()=>{const r=cv.parentElement.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,2);W=cv.width=Math.round(r.width*dpr);H=cv.height=Math.round(r.height*dpr);P=Array.from({length:Math.round(Math.min(70,W/28))},()=>({x:Math.random()*W,y:Math.random()*H,r:(.6+Math.random()*1.8)*dpr,v:(.12+Math.random()*.35)*dpr,a:Math.random()*6.28}));};
-  size();let raf=0,last=0;
-  const tick=t=>{raf=requestAnimationFrame(tick);if(t-last<40)return;last=t;
-    const light=document.documentElement.getAttribute("data-theme")==="light",rgb=light?"184,122,0":"255,202,88";
-    g.clearRect(0,0,W,H);for(const p of P){p.y-=p.v;p.a+=.03;if(p.y<-8){p.y=H+8;p.x=Math.random()*W;}g.fillStyle="rgba("+rgb+","+(.12+.28*(.5+.5*Math.sin(p.a)))+")";g.beginPath();g.arc(p.x,p.y,p.r,0,6.283);g.fill();}};
-  raf=requestAnimationFrame(tick);addEventListener("resize",size);
-  fx={stop(){cancelAnimationFrame(raf);removeEventListener("resize",size);g.clearRect(0,0,W,H);}};
+  const cv=$("gz-fx");if(!cv||fx)return;
+  const g=cv.getContext("2d"),still=matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let W=0,H=0,dpr=1;
+  const size=()=>{dpr=Math.min(devicePixelRatio||1,1.5);W=cv.width=Math.round(innerWidth*dpr);H=cv.height=Math.round(innerHeight*dpr);};
+  size();
+  /* fixed random layout, so the burst looks the same every cycle */
+  let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+  const rays=Array.from({length:230},()=>({a:rnd()*6.2832,len:.25+rnd()*.75,node:rnd()<.8,sz:.6+rnd()*1.6,ph:rnd()}));
+  const rings=[{r:1,w:.016,gap:[.2,.55,.15],v:.18},{r:.86,w:.03,gap:[.45,.2,.2],v:-.26},{r:.72,w:.012,gap:[.1,.35,.4],v:.34},{r:.58,w:.022,gap:[.3,.3,.3],v:-.45},{r:.4,w:.014,gap:[.5,.1,.3],v:.6}];
+  const t0=performance.now();let raf=0,last=0;
+  function frame(t){
+    const T=(t-t0)/1000,light=document.documentElement.getAttribute("data-theme")==="light",rgb=light?"22,104,190":accent,k=light?.8:1;
+    const cx=W/2,cy=H*.46,R=Math.min(W,H)*.3;
+    g.clearRect(0,0,W,H);g.lineCap="round";
+    const stroke=(a,w,al)=>{g.lineWidth=w;g.strokeStyle="rgba("+rgb+","+(al*k)+")";g.stroke();};
+    /* outer tick ring */
+    g.save();g.translate(cx,cy);g.rotate(T*.05);
+    for(let i=0;i<120;i++){const a=i/120*6.2832,l=i%10===0?.05:.022;g.beginPath();g.moveTo(Math.cos(a)*R*1.12,Math.sin(a)*R*1.12);g.lineTo(Math.cos(a)*R*(1.12+l),Math.sin(a)*R*(1.12+l));stroke(0,dpr*(i%10===0?1.6:.8),.32);}
+    g.restore();
+    /* rotating ring arcs (a soft wide stroke under a thin bright one = glow without shadowBlur) */
+    for(const rg of rings){
+      let a=T*rg.v+rg.r*3;
+      for(const part of rg.gap){const len=part*6.2832*.8;
+        g.beginPath();g.arc(cx,cy,R*rg.r,a,a+len);stroke(0,R*rg.w*2.6,.07);
+        g.beginPath();g.arc(cx,cy,R*rg.r,a,a+len);stroke(0,Math.max(1,R*rg.w*.55),.55);
+        a+=part*6.2832;}
+    }
+    /* centre */
+    g.beginPath();g.arc(cx,cy,R*.1+Math.sin(T*2)*R*.006,0,6.2832);stroke(0,dpr*1.4,.5);
+    g.beginPath();g.arc(cx,cy,R*.03,0,6.2832);g.fillStyle="rgba("+rgb+","+(.7*k)+")";g.fill();
+    /* burst: every 8 s */
+    const c=T%8,b=c>2.6&&c<5.6?(c-2.6)/3:0;
+    if(b>0){
+      const e=ease(b),al=Math.sin(b*3.1416),r0=R*.62;
+      for(const p of rays){
+        const reach=r0+R*(.15+p.len*1.15)*e,x0=cx+Math.cos(p.a)*r0,y0=cy+Math.sin(p.a)*r0,x1=cx+Math.cos(p.a)*reach,y1=cy+Math.sin(p.a)*reach;
+        g.beginPath();g.moveTo(x0,y0);g.lineTo(x1,y1);stroke(0,dpr*.7,.34*al);
+        if(p.node){g.beginPath();g.arc(x1,y1,p.sz*dpr*(.6+al),0,6.2832);g.fillStyle="rgba("+rgb+","+(.85*al*k)+")";g.fill();}
+      }
+      /* scan line */
+      const gr=g.createLinearGradient(0,0,W,0);gr.addColorStop(0,"rgba("+rgb+",0)");gr.addColorStop(.5,"rgba("+rgb+","+(.5*al*k)+")");gr.addColorStop(1,"rgba("+rgb+",0)");
+      g.fillStyle=gr;g.fillRect(0,cy-dpr,W,dpr*2);
+    }
+  }
+  const tick=t=>{raf=requestAnimationFrame(tick);if(t-last<33)return;last=t;frame(t);};
+  const onSize=()=>{size();if(still)frame(t0+3500);};
+  addEventListener("resize",onSize);
+  if(still)frame(t0+3500);else raf=requestAnimationFrame(tick);
+  fx={stop(){cancelAnimationFrame(raf);removeEventListener("resize",onSize);g.clearRect(0,0,W,H);}};
 }
 function stopFx(){if(fx){fx.stop();fx=null;}}
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopFx();else if(tab==="golden")startFx();});

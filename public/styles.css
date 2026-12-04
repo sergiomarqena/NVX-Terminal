@@ -177,8 +177,8 @@ footer a{color:#7f95b8}
 body.tab-golden .subbar,body.tab-golden #scr-main{display:none}
 .gz{position:relative;padding:18px 22px 40px;min-height:70vh}.gz[hidden]{display:none}
 .gz-inner{position:relative;z-index:1;display:grid;gap:14px;max-width:1500px;margin:0 auto}
-#gz-fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
-.gz .panel{background:#11151ce6}
+#gz-fx{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:0}
+.gz .panel{background:#11151cc4}
 .gz-sum{display:flex;gap:8px;flex-wrap:wrap;padding:0 16px 14px}
 .gz-chip{background:#1a2029;border:1px solid #2f3946;color:#c9d2df;border-radius:18px;padding:6px 13px;font:inherit;font-size:12px;cursor:pointer}.gz-chip b{margin-left:4px}.gz-chip.on{background:#e8edf5;color:#10151d;border-color:#e8edf5}
 .gz-chip.s-BUY{border-color:#1f8f74;color:#2fe0a8}.gz-chip.s-BUY.on{background:#19c992;color:#04251c;border-color:#19c992}

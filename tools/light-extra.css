@@ -5,3 +5,6 @@ html[data-theme="light"] .plot-wrap{background:#fbfcfe}
 html[data-theme="light"] .hover-card{box-shadow:0 12px 30px rgba(24,39,75,.22)}
 html[data-theme="light"] .topbar{box-shadow:0 1px 0 #d6dde8}
 html[data-theme="light"] .plot-zone{opacity:.9}
+/* Golden tab: solid green pills keep dark text in light theme (generator inverted it) */
+html[data-theme="light"] .gz-badge.s-BUY{background:#19c992;color:#04251c}
+html[data-theme="light"] .gz-chip.s-BUY.on{background:#19c992;color:#04251c;border-color:#19c992}
