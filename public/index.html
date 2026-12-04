@@ -20,6 +20,7 @@
 </main>
 <main id="gz" class="gz" hidden><canvas id="gz-fx" aria-hidden="true"></canvas><div class="gz-inner">
 <section class="panel gz-head"><div class="panel-heading"><div><h2><span class="g-star">✦</span> Golden Buy Zone</h2><span class="muted" id="gz-sub">Coins from your alerts, scored on whether now is a sensible place to buy</span></div><div class="g-tools"><button id="gz-set-btn" class="btn" type="button">⚙ Settings</button></div></div><div class="gz-sum" id="gz-sum"></div></section>
+<div class="gz-guard" id="gz-guard" hidden></div>
 <section class="panel gz-set" id="gz-settings" hidden><div class="panel-heading"><div><h2>Buy-zone settings</h2><span class="muted">Only this tab uses these. Your screener and alerts are not touched.</span></div></div>
 <div class="gz-form">
 <label class="gz-sw"><input type="checkbox" id="gz-enabled"><span><b>Buy-zone engine on</b><small>Turn off to pause scoring completely</small></span></label>
@@ -30,7 +31,20 @@
 <label>Pullback zone ends at (%)<input type="number" id="gz-zt" min="20" max="90" step="1"><small>Default 62. Deeper than this the pump is probably over</small></label>
 <label>AVOID when below alert price by (%)<input type="number" id="gz-av" min="1" max="25" step="0.5"><small>Default 3</small></label>
 <label>Stop-loss buffer below the zone (%)<input type="number" id="gz-sb" min="0.2" max="10" step="0.1"><small>Default 1.5</small></label>
+<label class="gz-sw"><input type="checkbox" id="gz-legon"><span><b>🚀 2nd Leg detection</b><small>Flags coins that pumped, paused ~8 h and are breaking above the pause high (RSI rising). Telegram uses the switch above</small></span></label>
+<label>2nd Leg: ignore if already above the pause high by more than (%)<input type="number" id="gz-legch" min="1" max="15" step="0.5"><small>Stops it from chasing (default 4)</small></label>
+<label class="gz-sw"><input type="checkbox" id="gz-btcon"><span><b>BTC guard</b><small>When BTC is dumping, BEST BUY / 2nd Leg are held back (shown as WATCH) and no Telegram is sent</small></span></label>
+<label>BTC guard triggers when BTC falls by (% in about 1 h)<input type="number" id="gz-btcpct" min="0.3" max="10" step="0.1"><small>Default 1.5. Stays on for 45 min after the last drop</small></label>
+<h3 class="gz-sub">🛰 Early Pump Radar</h3>
+<label class="gz-sw"><input type="checkbox" id="gz-rd-on"><span><b>Radar on</b><small>Scans every coin for the start of a pump (fast move + volume jump after a quiet stretch)</small></span></label>
+<label class="gz-sw"><input type="checkbox" id="gz-rd-tg"><span><b>Telegram message for each radar hit</b><small>Off by default. One message per coin, then a cool-down</small></span></label>
+<label>Price rise within 10 min of at least (%)<input type="number" id="gz-rd-move" min="0.5" max="20" step="0.5"><small>Default 2. Lower = earlier but more false alarms</small></label>
+<label>Volume per minute vs normal, at least (×)<input type="number" id="gz-rd-vol" min="1.5" max="30" step="0.5"><small>Default 3</small></label>
+<label>Ignore coins with 24h volume below ($)<input type="number" id="gz-rd-minv" min="0" max="50000000" step="50000"><small>Default 300,000</small></label>
+<label>Ignore if already up this much in 1 h (%)<input type="number" id="gz-rd-cap" min="3" max="100" step="1"><small>Default 15, keeps it for the START of a pump</small></label>
+<label>Cool-down per coin (hours)<input type="number" id="gz-rd-cd" min="0.5" max="48" step="0.5"><small>Default 6</small></label>
 </div><div class="gz-actions"><button id="gz-save" class="btn primary" type="button">Save settings</button><button id="gz-defaults" class="btn" type="button">Reset to defaults</button><span id="gz-msg" class="muted"></span></div></section>
+<section class="panel gz-radar"><div class="panel-heading"><div><h2>🛰 Early Pump Radar</h2><span class="muted" id="gz-rd-sub">Coins that just started moving with a volume jump · any coin, not only your alerts</span></div><button class="btn" id="gz-rd-clear" type="button">Clear</button></div><div class="gz-body" id="gz-rd-body"></div><div id="gz-rd-stats"></div></section>
 <section class="panel"><div class="panel-heading"><div><h2>Your alert coins</h2><span class="muted" id="gz-count">Best buy first · tap a coin for its chart</span></div></div><div class="gz-body" id="gz-body"></div></section>
 <section class="panel"><div class="panel-heading"><div><h2>How did past alerts do?</h2><span class="muted">Price 1h / 4h / 24h after each alert, and after a coin reached the buy zone · win = price higher than at that moment</span></div><div class="g-tools"><button id="gz-reset" class="btn" type="button">Reset stats</button></div></div><div id="gz-stats" class="gz-stats"></div></section>
 </div></main>

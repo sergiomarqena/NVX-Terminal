@@ -1,0 +1,104 @@
+/* Early Pump Radar (Golden tab). Looks at every coin for the START of a pump: a quiet stretch, then price rising fast
+   while the traded volume per minute jumps well above its normal rate. It does not need the coin to be in your alerts.
+   It samples price + 24h quote volume every ~30 s (kept in memory, about 65 minutes), so after a server restart it needs
+   ~20 minutes to warm up. Hits are saved (radar.json) with what the price did 15 min / 1 h / 4 h later.
+   Nothing here touches the screener, alerts or the Buy Zone engine. Decision aid only, not financial advice. */
+import fs from "node:fs";
+import path from "node:path";
+
+const MIN=60000,H=3600000,KEEP=400,SAMPLE_MS=28000,MAXS=140,WARM_MIN=20;
+const DEF={enabled:true,telegram:false,movePct:2,volMult:3,minQuoteVolume:300000,maxHourPct:15,cooldownH:6};
+const clamp=(v,a,b,d)=>{v=Number(v);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d;};
+const r1=x=>x==null||!Number.isFinite(x)?null:Math.round(x*10)/10;
+const r2=x=>x==null||!Number.isFinite(x)?null:Math.round(x*100)/100;
+const sig=x=>{if(!(x>0))return null;const d=x>=100?2:x>=1?4:x>=.01?6:8;return Number(x.toFixed(d));};
+
+export function createRadar({app,coins,calc,alerts,logErr}){
+  const DIR=process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH||path.join(process.cwd(),"data"),FILE=path.join(DIR,"radar.json");
+  let db={settings:{...DEF},events:[]};
+  try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={settings:{...DEF,...(d.settings||{})},events:Array.isArray(d.events)?d.events:[]};}catch{}
+  const hist=new Map();                                  // symbol -> {t:[],p:[],q:[]}
+  let saveT=null,view={items:[],at:0},firstAt=0;
+  const S=()=>db.settings;
+  const save=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(FILE+".tmp",JSON.stringify(db));fs.renameSync(FILE+".tmp",FILE);}catch(e){logErr(e);}},500);};
+
+  /* value at (or just after) `ms` ago; null when we do not have history that far back */
+  const at=(h,key,ago,now)=>{const target=now-ago;for(let i=0;i<h.t.length;i++)if(h.t[i]>=target)return h.t[0]>target+SAMPLE_MS*2?null:h[key][i];return null;};
+
+  function detect(c,h,now){
+    const s=S(),n=h.t.length;if(n<4)return null;
+    const age=(now-h.t[0])/MIN;if(age<WARM_MIN)return null;
+    const p=c.price,p5=at(h,"p",5*MIN,now),p10=at(h,"p",10*MIN,now);if(!(p>0)||!(p5>0)||!(p10>0))return null;
+    const move=(p/p10-1)*100;if(move<s.movePct||p<=p5)return null;
+    /* the quiet stretch before the move (35 -> 10 min ago, or as far back as we have) */
+    let hi=0,lo=Infinity;for(let i=0;i<n;i++){const a=now-h.t[i];if(a>=10*MIN&&a<=35*MIN){hi=Math.max(hi,h.p[i]);lo=Math.min(lo,h.p[i]);}}
+    if(!(hi>0)||(hi/lo-1)*100>5)return null;
+    const p60=h.p[0],hour=(p/p60-1)*100;if(hour>s.maxHourPct)return null;
+    /* volume per minute: last 5 min against the stretch before it */
+    const q=c.quoteVolume||0,q5=at(h,"q",5*MIN,now),q35=h.q[0];if(!(q5>=0))return null;
+    const baseMin=(now-h.t[0]-5*MIN)/MIN;if(baseMin<10)return null;
+    const recent=Math.max(0,(q-q5)/5),base=Math.max(0,(q5-q35)/baseMin,q/1440*.3);if(!(base>0))return null;
+    const surge=recent/base;if(surge<s.volMult)return null;
+    const r15=calc(c,"15m");if(r15!=null&&r15>78)return null;
+    return{move,surge,hour,r15,p5};
+  }
+
+  function evaluate(){
+    if(!S().enabled)return;
+    const map=coins(),now=Date.now(),s=S();let dirty=false;if(!firstAt)firstAt=now;
+    let futOnly=false;try{futOnly=!!alerts.settings().futuresOnly;}catch{}
+    for(const c of map.values()){
+      if(!(c.price>0))continue;
+      let h=hist.get(c.symbol);if(!h){h={t:[],p:[],q:[]};hist.set(c.symbol,h);}
+      if(h.t.length&&now-h.t[h.t.length-1]<SAMPLE_MS)continue;                       // one sample per ~30 s
+      h.t.push(now);h.p.push(c.price);h.q.push(c.quoteVolume||0);
+      if(h.t.length>MAXS){h.t.shift();h.p.shift();h.q.shift();}
+      if((c.quoteVolume||0)<s.minQuoteVolume||(futOnly&&!c.hasFutures))continue;
+      const d=detect(c,h,now);if(!d)continue;
+      if(db.events.some(e=>e.symbol===c.symbol&&now-e.at<s.cooldownH*H))continue;
+      const ev={id:c.symbol+"|"+now,symbol:c.symbol,base:c.base,name:c.mcapName||null,at:now,price:c.price,move:r2(d.move),surge:r1(d.surge),hour:r1(d.hour),r15:r1(d.r15),qv:Math.round(c.quoteVolume||0),peak:0};
+      db.events.push(ev);dirty=true;notify(ev);
+    }
+    /* drop history of coins that vanished */
+    if(hist.size>map.size+50)for(const k of hist.keys())if(!map.has(k))hist.delete(k);
+    /* outcomes */
+    for(const e of db.events){
+      const c=map.get(e.symbol);if(!c||!(c.price>0))continue;
+      const age=now-e.at,pc=(c.price/e.price-1)*100;
+      if(age<=4*H&&pc>e.peak){e.peak=r2(pc);dirty=true;}
+      for(const[k,ms]of[["o15",15*MIN],["o1h",H],["o4h",4*H]])if(age>=ms&&e[k]==null){e[k]=r2(pc);dirty=true;}
+    }
+    if(db.events.length>KEEP){db.events=db.events.slice(-KEEP);dirty=true;}
+    /* what the page shows: the last 60 hits, newest first, with the live price */
+    view={at:now,items:db.events.slice(-60).reverse().map(e=>{const c=map.get(e.symbol);return{...e,price:sig(e.price),now:c?sig(c.price):null,since:c&&c.price>0?r2((c.price/e.price-1)*100):null,quoteVolume:c?c.quoteVolume||0:e.qv};})};
+    if(dirty)save();
+  }
+
+  function notify(e){
+    if(!S().telegram)return;
+    const f=x=>{const v=sig(x);return v==null?"—":String(v);};
+    const lines=["🛰 EARLY PUMP · "+e.base,"+"+e.move.toFixed(1)+"% in 10 min · volume "+e.surge.toFixed(1)+"× its normal rate","Price "+f(e.price)+" · up "+e.hour.toFixed(1)+"% in the last hour"+(e.r15!=null?" · RSI 15m "+e.r15.toFixed(0):""),
+      "Early flag only: it may still fade. Check the chart, use a stop. Not financial advice."];
+    alerts.sendTelegram(lines.join("\n")).catch(x=>logErr(x));
+  }
+
+  function stats(){
+    const ev=db.events,agg=k=>{const v=ev.map(e=>e[k]).filter(x=>x!=null);return{n:v.length,win:v.length?Math.round(v.filter(x=>x>0).length/v.length*100):null,avg:v.length?r2(v.reduce((a,b)=>a+b,0)/v.length):null};};
+    const pk=ev.filter(e=>e.o4h!=null).map(e=>e.peak);
+    return{total:ev.length,o15:agg("o15"),o1h:agg("o1h"),o4h:agg("o4h"),peak:pk.length?r2(pk.reduce((a,b)=>a+b,0)/pk.length):null};
+  }
+  const warm=()=>{let best=0;for(const h of hist.values())if(h.t.length)best=Math.max(best,(Date.now()-h.t[0])/MIN);return Math.min(WARM_MIN,Math.floor(best));};
+
+  app.get("/api/radar",(_q,res)=>res.json({settings:S(),...view,stats:stats(),warm:warm(),warmNeed:WARM_MIN,now:Date.now()}));
+  app.put("/api/radar/settings",alerts.auth,(req,res)=>{
+    const b=req.body||{},s=S();
+    if("enabled" in b)s.enabled=!!b.enabled;if("telegram" in b)s.telegram=!!b.telegram;
+    s.movePct=clamp(b.movePct??s.movePct,.5,20,DEF.movePct);s.volMult=clamp(b.volMult??s.volMult,1.5,30,DEF.volMult);
+    s.minQuoteVolume=clamp(b.minQuoteVolume??s.minQuoteVolume,0,5e7,DEF.minQuoteVolume);s.maxHourPct=clamp(b.maxHourPct??s.maxHourPct,3,100,DEF.maxHourPct);
+    s.cooldownH=clamp(b.cooldownH??s.cooldownH,.5,48,DEF.cooldownH);
+    save();res.json({ok:true,settings:s});});
+  app.post("/api/radar/settings/reset",alerts.auth,(_q,res)=>{db.settings={...DEF};save();res.json({ok:true,settings:db.settings});});
+  app.delete("/api/radar/log",alerts.auth,(_q,res)=>{db.events=[];view={items:[],at:Date.now()};save();res.json({ok:true});});
+
+  return{evaluate,settings:S};
+}

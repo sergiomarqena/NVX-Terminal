@@ -71,3 +71,10 @@ Install: Android/desktop Chrome show an **Install** button; on iPhone use Share 
 - RSI threshold notifications describe indicator conditions; they are not buy/sell recommendations.
 - Historical RSI illustration excludes fees and slippage. It is not a prediction.
 - Watchlist and alert preferences are stored in the user's browser.
+
+
+## Golden tab extras
+- **2nd Leg**: a coin that already pumped, paused about 8 h on the 15m chart, and is now breaking above the pause high with RSI rising. Shows an entry area just above that high (no chasing), a stop under the pause low and a measured-move target. Stays on the board for 3 h while it holds the breakout.
+- **BTC guard**: if BTC falls by the chosen % within about an hour, BEST BUY / 2nd Leg are shown as WATCH and no Telegram is sent (45 min cool-off).
+- **Early Pump Radar** (`radar.js`, `/api/radar`): samples price and 24h volume of every coin about every 30 s and flags a quiet coin that rises ≥ 2 % in 10 min while volume per minute is ≥ 3× its normal rate. Needs about 20 minutes of history after a restart. Hits are stored in `radar.json` with the result 15 min / 1 h / 4 h later.
+All of these are decision aids, not financial advice.

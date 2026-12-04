@@ -3,13 +3,14 @@
 (()=>{
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const hms=t=>new Date(t).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
 const clock=t=>new Date(t).toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
 const ago=ms=>{const s=Math.max(0,Math.floor(ms/1000));return s<60?"just now":s<3600?Math.floor(s/60)+"m ago":s<86400?Math.floor(s/3600)+"h "+Math.floor(s%3600/60)+"m ago":Math.floor(s/86400)+"d ago";};
 const pct=v=>v==null||!isFinite(v)?"—":(v>=0?"+":"")+v.toFixed(2)+"%";
 const px=v=>v==null?"—":"$"+(typeof money==="function"?money(v):v);
 const note=(m)=>{if(window.NvxSound)NvxSound.toast("<b>"+esc(m)+"</b>",null,6000);};
-let accent="70,200,255",D=null,filter="all",tab="screener",off=0,fx=null;
-const LABEL={BUY:"BEST BUY",WATCH:"WATCH",WAIT:"WAIT",EXTENDED:"EXTENDED · wait",AVOID:"AVOID"};
+let accent="70,200,255",RD=null,D=null,filter="all",tab="screener",off=0,fx=null;
+const LABEL={BUY:"BEST BUY",LEG2:"🚀 2ND LEG",WATCH:"WATCH",WAIT:"WAIT",EXTENDED:"EXTENDED · wait",AVOID:"AVOID"};
 
 /* ---------- tabs ---------- */
 function setTab(t,save){
@@ -25,10 +26,13 @@ document.querySelectorAll("#tabs .tab").forEach(b=>b.onclick=()=>setTab(b.datase
 /* ---------- data ---------- */
 async function load(){
   try{const r=await fetch("/api/buyzone",{cache:"no-store"});if(!r.ok)return;D=await r.json();off=Date.now()-D.now;render();}catch{}
+  try{const r=await fetch("/api/radar",{cache:"no-store"});if(r.ok){RD=await r.json();renderRadar();}}catch{}
 }
 function why(r){
   const p=r.parts||{};
+  if(r.guarded)return"BTC is dumping, signal paused";
   if(r.status==="BUY"){const g=[];if(p.pullback>=30)g.push("healthy pullback");if(p.cooled>=20)g.push("RSI cooled");if(p.trend>=12)g.push("higher timeframes strong");if(p.turning>=15)g.push("turning up");return g.join(" · ");}
+  if(r.status==="LEG2")return"paused "+(r.pause==null?"":r.pause.toFixed(0)+"% range · ")+"breaking its high, RSI rising";
   if(r.status==="EXTENDED")return r.ext>=8||r.ext>0?"still pumping ("+pct(r.ext)+" since alert)":"RSI very hot, wait for it to cool";
   if(r.status==="AVOID")return r.ext<0?"below the alert price ("+pct(r.ext)+")":"1h RSI weak";
   const m=[];if(p.pullback===0)m.push("waiting for a pullback");if(p.cooled===0)m.push("RSI not cooled");if(p.turning<15)m.push("not turning up yet");if(p.trend<20)m.push("higher timeframe weak");return m.slice(0,2).join(" · ");
@@ -36,11 +40,12 @@ function why(r){
 function inZone(r){return r.now!=null&&r.zone[0]!=null&&r.now>=r.zone[0]&&r.now<=r.zone[1];}
 function render(){
   if(!D)return;
-  const s=D.settings,items=D.items||[],c={BUY:0,WATCH:0,WAIT:0,EXTENDED:0,AVOID:0};items.forEach(r=>c[r.status]++);
-  accent=c.BUY?"40,224,168":"70,200,255";
-  const tb=$("tab-bz");if(tb){tb.hidden=!c.BUY;tb.textContent=c.BUY;}
+  const s=D.settings,items=D.items||[],c={BUY:0,LEG2:0,WATCH:0,WAIT:0,EXTENDED:0,AVOID:0};items.forEach(r=>c[r.status]++);
+  {const g=$("gz-guard"),m=D.market;if(g){if(m&&m.on){g.hidden=false;g.innerHTML="<b>⚠ BTC is dumping</b> (BTC "+pct(m.d1)+" in about 1 h"+(m.d15<0?", "+pct(m.d15)+" in 15 min":"")+"). BEST BUY and 2nd Leg signals are paused until it calms down — most coins follow BTC when it falls.";}else g.hidden=true;}}
+  accent=(c.BUY||c.LEG2)?"40,224,168":"70,200,255";
+  const tb=$("tab-bz");if(tb){tb.hidden=!(c.BUY+c.LEG2);tb.textContent=c.BUY+c.LEG2;}
   $("gz-sub").textContent=s.enabled?"Coins from your alerts, scored on whether now is a sensible place to buy · refreshes every few seconds":"Engine is OFF — turn it on in Settings";
-  $("gz-sum").innerHTML=[["all","All",items.length],["BUY","BEST BUY",c.BUY],["WATCH","Watch",c.WATCH],["WAIT","Wait",c.WAIT],["EXTENDED","Extended",c.EXTENDED],["AVOID","Avoid",c.AVOID]]
+  $("gz-sum").innerHTML=[["all","All",items.length],["BUY","BEST BUY",c.BUY],["LEG2","2nd Leg",c.LEG2],["WATCH","Watch",c.WATCH],["WAIT","Wait",c.WAIT],["EXTENDED","Extended",c.EXTENDED],["AVOID","Avoid",c.AVOID]]
     .map(([k,l,n])=>'<button type="button" class="gz-chip s-'+k+(filter===k?" on":"")+'" data-f="'+k+'">'+l+' <b>'+n+'</b></button>').join("");
   document.querySelectorAll("#gz-sum [data-f]").forEach(b=>b.onclick=()=>{filter=b.dataset.f;render();});
   renderTable(items);renderStats();if($("gz-settings").hidden)fillSettings();
@@ -71,15 +76,34 @@ function renderStats(){
   const z=st.zone,small=st.total<20;
   el.innerHTML='<div class="g-scroll"><table class="g-table gz-stat"><thead><tr><th>Alert</th><th>Coins</th><th>After 1h</th><th>After 4h</th><th>After 24h</th><th>Avg peak</th></tr></thead><tbody>'+
     st.byRule.map(r=>'<tr><td class="g-coin"><b>'+esc(r.rule)+'</b></td><td>'+r.n+'</td><td>'+cell(r.o1h)+'</td><td>'+cell(r.o4h)+'</td><td>'+cell(r.o24h)+'</td><td class="pos">'+pct(r.peak)+'</td></tr>').join("")+
-    '<tr class="gz-zrow"><td class="g-coin"><b>✦ BEST BUY ZONE entries</b></td><td>'+z.n+'</td><td>'+cell(z.z1h)+'</td><td>'+cell(z.z4h)+'</td><td class="muted">—</td><td class="muted">—</td></tr></tbody></table></div>'+
+    '<tr class="gz-zrow"><td class="g-coin"><b>✦ BEST BUY ZONE entries</b></td><td>'+z.n+'</td><td>'+cell(z.z1h)+'</td><td>'+cell(z.z4h)+'</td><td class="muted">—</td><td class="muted">—</td></tr>'+
+    (st.leg&&st.leg.n?'<tr class="gz-zrow"><td class="g-coin"><b>🚀 2ND LEG signals</b></td><td>'+st.leg.n+'</td><td>'+cell(st.leg.l1h)+'</td><td>'+cell(st.leg.l4h)+'</td><td class="muted">—</td><td class="muted">—</td></tr>':"")+'</tbody></table></div>'+
     '<p class="muted gz-note">Each cell: share of coins that were higher than at that moment · average move · number of coins. '+(small?"<b>Small sample ("+st.total+" coins) — treat these numbers as a rough guide only.</b> ":"")+'Past results do not guarantee future ones.</p>';
 }
 
 /* ---------- settings ---------- */
 function fillSettings(){
   if(!D)return;const s=D.settings;
-  $("gz-enabled").checked=!!s.enabled;$("gz-tg").checked=!!s.telegram;$("gz-th").value=s.threshold;$("gz-ext").value=s.extendedPct;$("gz-zf").value=s.zoneFrom;$("gz-zt").value=s.zoneTo;$("gz-av").value=s.avoidPct;$("gz-sb").value=s.stopBufferPct;
+  $("gz-enabled").checked=!!s.enabled;$("gz-tg").checked=!!s.telegram;$("gz-th").value=s.threshold;$("gz-ext").value=s.extendedPct;$("gz-zf").value=s.zoneFrom;$("gz-zt").value=s.zoneTo;$("gz-av").value=s.avoidPct;$("gz-sb").value=s.stopBufferPct;$("gz-legon").checked=s.legOn!==false;$("gz-legch").value=s.legChasePct;$("gz-btcon").checked=s.btcGuard!==false;$("gz-btcpct").value=s.btcDropPct;
+  if(RD){const r=RD.settings;$("gz-rd-on").checked=!!r.enabled;$("gz-rd-tg").checked=!!r.telegram;$("gz-rd-move").value=r.movePct;$("gz-rd-vol").value=r.volMult;$("gz-rd-minv").value=r.minQuoteVolume;$("gz-rd-cap").value=r.maxHourPct;$("gz-rd-cd").value=r.cooldownH;}
 }
+function renderRadar(){
+  const el=$("gz-rd-body");if(!el||!RD)return;
+  const s=RD.settings,items=RD.items||[];
+  $("gz-rd-sub").textContent=s.enabled?"Coins that just started moving with a volume jump · any coin, not only your alerts":"Radar is OFF (turn it on in Settings)";
+  if(!items.length){el.innerHTML='<p class="g-empty gz-rd-warm">'+(!s.enabled?"Radar is off.":RD.warm<RD.warmNeed?"Warming up: collecting price and volume history ("+RD.warm+" / "+RD.warmNeed+" min). Hits appear here after that.":"No coin is starting a pump right now. Needs +"+s.movePct+"% in 10 min with volume "+s.volMult+"× normal after a quiet stretch.")+"</p>";}
+  else el.innerHTML='<div class="g-scroll"><table class="g-table gz-table"><thead><tr><th>Coin</th><th>Detected</th><th>Move 10m</th><th>Volume</th><th>At hit</th><th>Now</th><th>Since hit</th><th>After 15m · 1h · 4h</th><th></th></tr></thead><tbody>'+items.map(e=>{
+    const fresh=Date.now()-e.at<20*60000,after=[["15m",e.o15],["1h",e.o1h],["4h",e.o4h]].map(([l,v])=>'<span class="'+(v==null?"muted":v>=0?"pos":"neg")+'">'+l+" "+(v==null?"…":pct(v))+'</span>').join(" ");
+    return '<tr data-sym="'+esc(e.symbol)+'" class="gz-r'+(fresh?" gz-rd-new":"")+'"><td class="g-coin"><b>'+esc(e.base)+'</b>'+(e.name?'<small class="gz-nm">'+esc(e.name)+'</small>':"")+'</td>'+
+    '<td class="g-when"><b>'+hms(e.at)+'</b><small>'+ago(Date.now()-e.at)+'</small></td><td class="pos"><b>'+pct(e.move)+'</b></td><td>'+e.surge.toFixed(1)+'×</td>'+
+    '<td>'+px(e.price)+'</td><td><b>'+px(e.now)+'</b></td><td class="'+(e.since>=0?"pos":"neg")+'">'+pct(e.since)+'</td><td class="gz-after">'+after+'</td>'+
+    '<td><button class="btn gz-rd-btn" type="button" data-gold="'+esc(e.symbol)+'">'+(window.NvxGolden&&NvxGolden.has(e.symbol)?"In Golden ✦":"+ Golden ✦")+'</button></td></tr>';}).join("")+'</tbody></table></div>';
+  el.querySelectorAll("tr[data-sym]").forEach(tr=>tr.onclick=ev=>{if(ev.target.closest("[data-gold]"))return;if(typeof openDetail==="function")openDetail(tr.dataset.sym);});
+  el.querySelectorAll("[data-gold]").forEach(b=>b.onclick=()=>{if(window.NvxGolden)NvxGolden.toggle(b.dataset.gold);setTimeout(renderRadar,600);});
+  const st=RD.stats,se=$("gz-rd-stats");
+  se.innerHTML=st&&st.total?'<p class="muted gz-note">Radar record ('+st.total+' hits): after 15 min '+cell1(st.o15)+' · after 1 h '+cell1(st.o1h)+' · after 4 h '+cell1(st.o4h)+(st.peak!=null?' · average peak '+pct(st.peak):"")+'. Past results do not guarantee future ones.</p>':"";
+}
+const cell1=a=>!a||!a.n?"…":a.win+"% up (avg "+pct(a.avg)+", "+a.n+" coins)";
 async function call(method,url,body){
   let pin="";try{pin=localStorage.getItem("nvx-pin")||"";}catch{}
   if(!pin){pin=(prompt("Enter your alert PIN to change Golden tab settings:")||"").trim();if(!pin)return null;}
@@ -90,10 +114,12 @@ async function call(method,url,body){
 }
 $("gz-set-btn").onclick=()=>{const h=$("gz-settings");h.hidden=!h.hidden;if(!h.hidden)fillSettings();};
 $("gz-save").onclick=async()=>{
-  const d=await call("PUT","/api/buyzone/settings",{enabled:$("gz-enabled").checked,telegram:$("gz-tg").checked,threshold:$("gz-th").value,extendedPct:$("gz-ext").value,zoneFrom:$("gz-zf").value,zoneTo:$("gz-zt").value,avoidPct:$("gz-av").value,stopBufferPct:$("gz-sb").value});
+  const d=await call("PUT","/api/buyzone/settings",{enabled:$("gz-enabled").checked,telegram:$("gz-tg").checked,threshold:$("gz-th").value,extendedPct:$("gz-ext").value,zoneFrom:$("gz-zf").value,zoneTo:$("gz-zt").value,avoidPct:$("gz-av").value,stopBufferPct:$("gz-sb").value,legOn:$("gz-legon").checked,legChasePct:$("gz-legch").value,btcGuard:$("gz-btcon").checked,btcDropPct:$("gz-btcpct").value});
+  if(d)await call("PUT","/api/radar/settings",{enabled:$("gz-rd-on").checked,telegram:$("gz-rd-tg").checked,movePct:$("gz-rd-move").value,volMult:$("gz-rd-vol").value,minQuoteVolume:$("gz-rd-minv").value,maxHourPct:$("gz-rd-cap").value,cooldownH:$("gz-rd-cd").value});
   if(d){$("gz-msg").textContent="Saved ✓";setTimeout(()=>$("gz-msg").textContent="",2500);await load();fillSettings();}
 };
-$("gz-defaults").onclick=async()=>{if(!confirm("Reset all Golden tab settings to the defaults?"))return;const d=await call("POST","/api/buyzone/settings/reset");if(d){await load();fillSettings();}};
+$("gz-defaults").onclick=async()=>{if(!confirm("Reset all Golden tab settings to the defaults?"))return;const d=await call("POST","/api/buyzone/settings/reset");if(d){await call("POST","/api/radar/settings/reset");await load();fillSettings();}};
+$("gz-rd-clear").onclick=async()=>{if(!confirm("Clear the radar list and its record?"))return;const d=await call("DELETE","/api/radar/log");if(d)load();};
 $("gz-reset").onclick=async()=>{if(!confirm("Delete the collected statistics? (Your alerts and watchlist are not touched.)"))return;const d=await call("DELETE","/api/buyzone/stats");if(d)load();};
 
 /* ---------- background animation: the "reactor" from your reference video, redrawn as light canvas code ----------

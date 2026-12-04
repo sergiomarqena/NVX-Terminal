@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const H=3600000,KEEP=1500;
-const DEF={enabled:true,threshold:70,extendedPct:8,avoidPct:3,zoneFrom:30,zoneTo:62,stopBufferPct:1.5,telegram:false};
+const DEF={enabled:true,threshold:70,extendedPct:8,avoidPct:3,zoneFrom:30,zoneTo:62,stopBufferPct:1.5,telegram:false,legOn:true,legChasePct:4,btcGuard:true,btcDropPct:1.5};
 const clamp=(v,a,b,d)=>{v=Number(v);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d;};
 const r1=x=>x==null||!Number.isFinite(x)?null:Math.round(x*10)/10;
 const r2=x=>x==null||!Number.isFinite(x)?null:Math.round(x*100)/100;
@@ -51,24 +51,53 @@ export function createBuyZone({app,coins,calc,rsi,alerts,broadcast,logErr}){
     const zHi=hi-range*s.zoneFrom/100,zLo=hi-range*s.zoneTo/100;
     const stop=Math.min(lo,zLo)*(1-s.stopBufferPct/100),t1=hi,t2=hi+range*.618;
     const rr=now>stop&&t1>now?(t1-now)/(now-stop):null;
+    /* 2ND LEG: a coin that already pumped, paused for a while (about 8 h of 15m bars), and is now breaking above the pause high
+       with RSI rising. Entry area = just above that high (no chasing), stop under the pause low, target = measured move. */
+    let leg=null;
+    if(s.legOn&&pump>=15&&cl15.length>=40&&r15!=null&&r15p!=null){
+      const prior=cl15.slice(-34,-2),pHi=Math.max(...prior),iHi=prior.lastIndexOf(pHi),pLo=Math.min(...prior.slice(iHi)),chase=(now/pHi-1)*100;
+      if(iHi<=prior.length-4&&pHi>pLo&&now>pHi*1.002&&chase<=s.legChasePct&&r15>=55&&r15<=76&&r15>r15p&&r1h!=null&&r1h>=55&&r4h!=null&&r4h>=50&&now>=g.price){
+        const mv=pHi-pLo;leg={zone:[pHi,pHi*(1+s.legChasePct/100)],stop:pLo*(1-s.stopBufferPct/100),t1:now+mv,t2:now+mv*1.618,chase,pause:(pHi/pLo-1)*100};
+      }
+    }
+    /* a fired 2nd Leg stays on the board for 3 h while price keeps holding the breakout area, so it does not flicker away on the next candle */
+    if(!leg&&s.legOn&&it.legAt&&it.legHi&&Date.now()-it.legAt<3*H&&now>=it.legHi*.985&&(r1h==null||r1h>=45)){
+      const mv=it.legMv||0,st=it.legStop,lt1=Math.max(it.legT1||0,now);
+      leg={zone:[it.legHi,it.legHi*(1+s.legChasePct/100)],stop:st,t1:lt1,t2:lt1+mv*.618,chase:(now/it.legHi-1)*100,pause:it.legPause||0,held:true};
+    }
     let status;
-    if(now<g.price*(1-s.avoidPct/100)||(r1h!=null&&r1h<40))status="AVOID";
+    if(leg&&!(now<g.price*(1-s.avoidPct/100)))status="LEG2";
+    else if(now<g.price*(1-s.avoidPct/100)||(r1h!=null&&r1h<40))status="AVOID";
     else if((ext>=s.extendedPct&&retr<s.zoneFrom*.6)||(r15!=null&&r15>72)||range<=0)status="EXTENDED";
     else if(score>=s.threshold&&retr>=s.zoneFrom*.6&&retr<=s.zoneTo+13)status="BUY";
     else status=score>=40?"WATCH":"WAIT";
+    if(status==="LEG2"){const st=leg.stop,lrr=now>st&&leg.t1>now?(leg.t1-now)/(now-st):null;
+      return{now,hi,lo,base,retr,pump,ext,r15,r1h,r4h,rTf,score,parts,zone:leg.zone,stop:st,t1:leg.t1,t2:leg.t2,rr:lrr,status,leg};}
     return{now,hi,lo,base,retr,pump,ext,r15,r1h,r4h,rTf,score,parts,zone:[zLo,zHi],stop,t1,t2,rr,status};
   }
   const out=(it,k,price,ref)=>{if(it[k]||!(ref>0))return;it[k]={p:price,pct:(price/ref-1)*100};};
 
+  /* BTC guard: when BTC is dumping, almost every coin follows it, so BEST BUY / 2nd Leg are held back (shown as WATCH) and no Telegram is sent.
+     It switches on when BTC is down by the chosen % within about an hour (or ~0.6x that within 15 min) and stays on for 45 min after the last trigger. */
+  let guardUntil=0,btcInfo=null;
+  function btcCheck(map,now){
+    const s=S(),b=map.get("BTCUSDT"),cl=b&&(b.frames["15m"]||{}).closes;
+    if(!s.btcGuard||!cl||cl.length<6||!(b.price>0)){btcInfo=null;return false;}
+    const d1=(b.price/cl[cl.length-5]-1)*100,d15=(b.price/cl[cl.length-2]-1)*100;
+    if(d1<=-s.btcDropPct||d15<=-s.btcDropPct*.6)guardUntil=now+45*60000;
+    const on=now<guardUntil;btcInfo={on,d1:r2(d1),d15:r2(d15),price:sig(b.price),until:on?guardUntil:null};return on;
+  }
+
   function evaluate(){
     if(!S().enabled)return;
-    const list=alerts.golden(),map=coins(),now=Date.now(),rows=[];let dirty=false;
+    const list=alerts.golden(),map=coins(),now=Date.now(),rows=[];let dirty=false;const guard=btcCheck(map,now);
     for(const g of list){
       const c=map.get(g.symbol);if(!c||!(c.price>0))continue;
       const key=g.symbol+"|"+g.addedAt;let it=db.items[key];
       if(!it){it=db.items[key]={key,symbol:g.symbol,base:null,addedAt:g.addedAt,rule:g.rule,tf:g.tf||"",entry:g.price};dirty=true;}
       it.gone=false;
       const m=metrics(g,c,it);
+      if(guard&&(m.status==="BUY"||m.status==="LEG2")){m.status="WATCH";m.guarded=true;}
       /* outcomes after the alert */
       const age=now-g.addedAt;
       for(const[k,ms]of[["o1h",H],["o4h",4*H],["o24h",24*H]])if(age>=ms&&!it[k]){out(it,k,m.now,g.price);dirty=true;}
@@ -78,17 +107,19 @@ export function createBuyZone({app,coins,calc,rsi,alerts,broadcast,logErr}){
         if(!it.zoneAt){it.zoneAt=now;it.zonePrice=m.now;it.zoneScore=m.score;dirty=true;notify(g,c,m,it);}
       }
       if(it.zoneAt){const za=now-it.zoneAt;for(const[k,ms]of[["z1h",H],["z4h",4*H]])if(za>=ms&&!it[k]){out(it,k,m.now,it.zonePrice);dirty=true;}}
+      if(m.status==="LEG2"&&!it.legAt){it.legAt=now;it.legPrice=m.now;it.legHi=m.leg.zone[0];it.legStop=m.leg.stop;it.legT1=m.leg.t1;it.legMv=m.leg.t1-m.now;it.legPause=m.leg.pause;dirty=true;notify(g,c,m,it);}
+      if(it.legAt){const la=now-it.legAt;for(const[k,ms]of[["l1h",H],["l4h",4*H]])if(la>=ms&&!it[k]){out(it,k,m.now,it.legPrice);dirty=true;}}
       it.status=m.status;
       rows.push({symbol:g.symbol,base:g.base,name:c.mcapName||null,addedAt:g.addedAt,rule:g.rule,tf:g.tf||"",count:g.count||1,manual:!!g.manual,entry:g.price,
         now:sig(m.now),hi:sig(m.hi),lo:sig(m.lo),ext:r2(m.ext),pump:r1(m.pump),retr:r1(m.retr),r15:r1(m.r15),r1h:r1(m.r1h),r4h:r1(m.r4h),rsiTf:r1(m.rTf),
         score:m.score,parts:m.parts,status:m.status,zone:[sig(m.zone[0]),sig(m.zone[1])],stop:sig(m.stop),t1:sig(m.t1),t2:sig(m.t2),rr:r1(m.rr),
-        o1h:it.o1h||null,o4h:it.o4h||null,o24h:it.o24h||null,zoneAt:it.zoneAt||null,zonePrice:sig(it.zonePrice),zoneScore:it.zoneScore||null,z1h:it.z1h||null,z4h:it.z4h||null,quoteVolume:c.quoteVolume||0});
+        o1h:it.o1h||null,o4h:it.o4h||null,o24h:it.o24h||null,zoneAt:it.zoneAt||null,zonePrice:sig(it.zonePrice),zoneScore:it.zoneScore||null,z1h:it.z1h||null,z4h:it.z4h||null,legAt:it.legAt||null,legPrice:sig(it.legPrice),l1h:it.l1h||null,l4h:it.l4h||null,pause:m.leg?r1(m.leg.pause):null,quoteVolume:c.quoteVolume||0,guarded:!!m.guarded});
     }
     /* coins that left the watchlist stay in the records (for the stats) but are marked gone */
     const live=new Set(list.map(g=>g.symbol+"|"+g.addedAt));
     for(const k of Object.keys(db.items))if(!live.has(k)&&!db.items[k].gone){db.items[k].gone=true;dirty=true;}
     const keys=Object.keys(db.items);if(keys.length>KEEP){keys.sort((a,b)=>db.items[a].addedAt-db.items[b].addedAt);for(const k of keys.slice(0,keys.length-KEEP))delete db.items[k];dirty=true;}
-    const order={BUY:0,WATCH:1,WAIT:2,EXTENDED:3,AVOID:4};
+    const order={BUY:0,LEG2:1,WATCH:2,WAIT:3,EXTENDED:4,AVOID:5};
     rows.sort((a,b)=>order[a.status]-order[b.status]||b.score-a.score||b.addedAt-a.addedAt);
     view={items:rows,at:now};
     if(dirty)save();
@@ -99,10 +130,11 @@ export function createBuyZone({app,coins,calc,rsi,alerts,broadcast,logErr}){
     try{broadcast("buyzone",{symbol:g.symbol,base:g.base,score:m.score});}catch{}
     if(!S().telegram)return;
     const f=x=>{const v=sig(x);return v==null?"—":String(v);};
-    const lines=["✦ BEST BUY ZONE · "+g.base,"Score "+m.score+"/100 · price "+f(m.now),
-      "Entry zone "+f(m.zone[0])+" – "+f(m.zone[1]),"Stop "+f(m.stop)+" · Target "+f(m.t1)+(m.rr?" · R:R "+m.rr.toFixed(1):""),
+    const L2=m.status==="LEG2";
+    const lines=[(L2?"🚀 2ND LEG · ":"✦ BEST BUY ZONE · ")+g.base,L2?"Breaking above its pause high after a pump · price "+f(m.now):"Score "+m.score+"/100 · price "+f(m.now),
+      (L2?"Breakout area ":"Entry zone ")+f(m.zone[0])+" – "+f(m.zone[1]),"Stop "+f(m.stop)+" · Target "+f(m.t1)+(m.rr?" · R:R "+m.rr.toFixed(1):""),
       "RSI 15m "+(m.r15==null?"—":m.r15.toFixed(0))+" · 1h "+(m.r1h==null?"—":m.r1h.toFixed(0))+" · 4h "+(m.r4h==null?"—":m.r4h.toFixed(0)),
-      "Pullback "+m.retr.toFixed(0)+"% of the pump · alert: "+(g.rule||"")+(g.tf?" ("+g.tf+")":""),"Decision aid only, not financial advice."];
+      (L2?"Paused "+(m.leg.pause).toFixed(0)+"% range, now "+m.leg.chase.toFixed(1)+"% above its high":"Pullback "+m.retr.toFixed(0)+"% of the pump")+" · alert: "+(g.rule||"")+(g.tf?" ("+g.tf+")":""),"Decision aid only, not financial advice."];
     alerts.sendTelegram(lines.join("\n")).catch(e=>logErr(e));
   }
 
@@ -111,15 +143,16 @@ export function createBuyZone({app,coins,calc,rsi,alerts,broadcast,logErr}){
     const all=Object.values(db.items),agg=(arr,keys)=>{const o={n:arr.length};for(const k of keys){const v=arr.map(i=>i[k]).filter(Boolean);o[k]={n:v.length,win:v.length?Math.round(v.filter(x=>x.pct>0).length/v.length*100):null,avg:v.length?r2(v.reduce((a,b)=>a+b.pct,0)/v.length):null};}return o;};
     const rules=[...new Set(all.map(i=>i.rule))].sort();
     return{byRule:rules.map(r=>({rule:r,...agg(all.filter(i=>i.rule===r),["o1h","o4h","o24h"]),peak:(()=>{const v=all.filter(i=>i.rule===r&&i.peak!=null).map(i=>i.peak);return v.length?r2(v.reduce((a,b)=>a+b,0)/v.length):null;})()})),
-      zone:agg(all.filter(i=>i.zoneAt),["z1h","z4h"]),total:all.length};
+      zone:agg(all.filter(i=>i.zoneAt),["z1h","z4h"]),leg:agg(all.filter(i=>i.legAt),["l1h","l4h"]),total:all.length};
   }
 
   /* ---- API ---- */
-  app.get("/api/buyzone",(_q,res)=>res.json({settings:S(),...view,stats:stats(),now:Date.now()}));
+  app.get("/api/buyzone",(_q,res)=>res.json({settings:S(),...view,stats:stats(),market:btcInfo,now:Date.now()}));
   app.put("/api/buyzone/settings",alerts.auth,(req,res)=>{
     const b=req.body||{},s=S();
     if("enabled" in b)s.enabled=!!b.enabled;if("telegram" in b)s.telegram=!!b.telegram;
     s.threshold=clamp(b.threshold??s.threshold,40,95,DEF.threshold);s.extendedPct=clamp(b.extendedPct??s.extendedPct,1,60,DEF.extendedPct);
+    if("legOn" in b)s.legOn=!!b.legOn;if("btcGuard" in b)s.btcGuard=!!b.btcGuard;s.btcDropPct=clamp(b.btcDropPct??s.btcDropPct,.3,10,DEF.btcDropPct);s.legChasePct=clamp(b.legChasePct??s.legChasePct,1,15,DEF.legChasePct);
     s.avoidPct=clamp(b.avoidPct??s.avoidPct,1,25,DEF.avoidPct);s.stopBufferPct=clamp(b.stopBufferPct??s.stopBufferPct,.2,10,DEF.stopBufferPct);
     let zf=clamp(b.zoneFrom??s.zoneFrom,10,70,DEF.zoneFrom),zt=clamp(b.zoneTo??s.zoneTo,20,90,DEF.zoneTo);if(zt<=zf+5)zt=Math.min(95,zf+10);s.zoneFrom=zf;s.zoneTo=zt;
     save();evaluate();res.json({ok:true,settings:s});});
