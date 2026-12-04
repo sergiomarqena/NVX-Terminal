@@ -1,0 +1,118 @@
+/* Golden tab: the Buy Zone table (status, score, entry zone, stop, target), its own settings and the "did past alerts
+   work" statistics. Everything here is separate from the screener: the tab only shows data from /api/buyzone. */
+(()=>{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const clock=t=>new Date(t).toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"});
+const ago=ms=>{const s=Math.max(0,Math.floor(ms/1000));return s<60?"just now":s<3600?Math.floor(s/60)+"m ago":s<86400?Math.floor(s/3600)+"h "+Math.floor(s%3600/60)+"m ago":Math.floor(s/86400)+"d ago";};
+const pct=v=>v==null||!isFinite(v)?"—":(v>=0?"+":"")+v.toFixed(2)+"%";
+const px=v=>v==null?"—":"$"+(typeof money==="function"?money(v):v);
+const note=(m)=>{if(window.NvxSound)NvxSound.toast("<b>"+esc(m)+"</b>",null,6000);};
+let D=null,filter="all",tab="screener",off=0,fx=null;
+const LABEL={BUY:"BEST BUY",WATCH:"WATCH",WAIT:"WAIT",EXTENDED:"EXTENDED · wait",AVOID:"AVOID"};
+
+/* ---------- tabs ---------- */
+function setTab(t,save){
+  tab=t==="golden"?"golden":"screener";
+  document.body.classList.toggle("tab-golden",tab==="golden");
+  $("gz").hidden=tab!=="golden";
+  document.querySelectorAll("#tabs .tab").forEach(b=>b.classList.toggle("on",b.dataset.tab===tab));
+  if(save){try{localStorage.setItem("nvx-tab",tab);}catch{}try{history.replaceState(null,"",tab==="golden"?"#golden":location.pathname+location.search);}catch{}}
+  if(tab==="golden"){load();startFx();}else{stopFx();if(typeof schedulePlot==="function")setTimeout(schedulePlot,30);dispatchEvent(new Event("resize"));}
+}
+document.querySelectorAll("#tabs .tab").forEach(b=>b.onclick=()=>setTab(b.dataset.tab,true));
+
+/* ---------- data ---------- */
+async function load(){
+  try{const r=await fetch("/api/buyzone",{cache:"no-store"});if(!r.ok)return;D=await r.json();off=Date.now()-D.now;render();}catch{}
+}
+function why(r){
+  const p=r.parts||{};
+  if(r.status==="BUY"){const g=[];if(p.pullback>=30)g.push("healthy pullback");if(p.cooled>=20)g.push("RSI cooled");if(p.trend>=12)g.push("higher timeframes strong");if(p.turning>=15)g.push("turning up");return g.join(" · ");}
+  if(r.status==="EXTENDED")return r.ext>=8||r.ext>0?"still pumping ("+pct(r.ext)+" since alert)":"RSI very hot, wait for it to cool";
+  if(r.status==="AVOID")return r.ext<0?"below the alert price ("+pct(r.ext)+")":"1h RSI weak";
+  const m=[];if(p.pullback===0)m.push("waiting for a pullback");if(p.cooled===0)m.push("RSI not cooled");if(p.turning<15)m.push("not turning up yet");if(p.trend<20)m.push("higher timeframe weak");return m.slice(0,2).join(" · ");
+}
+function inZone(r){return r.now!=null&&r.zone[0]!=null&&r.now>=r.zone[0]&&r.now<=r.zone[1];}
+function render(){
+  if(!D)return;
+  const s=D.settings,items=D.items||[],c={BUY:0,WATCH:0,WAIT:0,EXTENDED:0,AVOID:0};items.forEach(r=>c[r.status]++);
+  const tb=$("tab-bz");if(tb){tb.hidden=!c.BUY;tb.textContent=c.BUY;}
+  $("gz-sub").textContent=s.enabled?"Coins from your alerts, scored on whether now is a sensible place to buy · refreshes every few seconds":"Engine is OFF — turn it on in Settings";
+  $("gz-sum").innerHTML=[["all","All",items.length],["BUY","BEST BUY",c.BUY],["WATCH","Watch",c.WATCH],["WAIT","Wait",c.WAIT],["EXTENDED","Extended",c.EXTENDED],["AVOID","Avoid",c.AVOID]]
+    .map(([k,l,n])=>'<button type="button" class="gz-chip s-'+k+(filter===k?" on":"")+'" data-f="'+k+'">'+l+' <b>'+n+'</b></button>').join("");
+  document.querySelectorAll("#gz-sum [data-f]").forEach(b=>b.onclick=()=>{filter=b.dataset.f;render();});
+  renderTable(items);renderStats();if($("gz-settings").hidden)fillSettings();
+}
+function renderTable(items){
+  const body=$("gz-body"),rows=items.filter(r=>filter==="all"||r.status===filter);
+  if(!items.length){body.innerHTML='<p class="g-empty">No coins yet. When one of your alerts fires on a coin it appears here with a buy-zone score.<br><small>Make sure “Add to Golden Watchlist” is ticked on your alerts.</small></p>';return;}
+  if(!rows.length){body.innerHTML='<p class="g-empty">No coins in this group right now.</p>';return;}
+  body.innerHTML='<div class="g-scroll gz-scroll"><table class="g-table gz-table"><thead><tr><th>Coin</th><th>Status</th><th>Score</th><th>Price now</th><th>Entry zone</th><th>Stop</th><th>Target</th><th>R:R</th><th>Pullback</th><th>Since alert</th><th>RSI 15m·1h·4h</th><th>Alert</th><th>After alert</th></tr></thead><tbody>'+
+  rows.map(r=>{
+    const z=inZone(r),parts=r.parts||{},tip="Pullback "+parts.pullback+"/30 · RSI cooled "+parts.cooled+"/20 · Trend "+parts.trend+"/20 · Turning up "+parts.turning+"/15 · Holding "+parts.support+"/10 · Liquidity "+parts.liquidity+"/5";
+    const after=[["1h",r.o1h],["4h",r.o4h],["24h",r.o24h]].map(([l,o])=>'<span class="'+(o?(o.pct>=0?"pos":"neg"):"muted")+'">'+l+" "+(o?pct(o.pct):"…")+'</span>').join(" ");
+    return '<tr data-sym="'+esc(r.symbol)+'" class="gz-r s-'+r.status+'">'+
+    '<td class="g-coin"><b>'+esc(r.base)+'</b>'+(r.count>1?' <span class="g-x">×'+r.count+'</span>':"")+(r.name?'<small class="gz-nm">'+esc(r.name)+'</small>':"")+'</td>'+
+    '<td class="gz-st"><span class="gz-badge s-'+r.status+'">'+LABEL[r.status]+'</span><small>'+esc(why(r))+'</small></td>'+
+    '<td class="gz-score" title="'+esc(tip)+'"><div class="gz-bar"><i style="width:'+r.score+'%"></i></div><b>'+r.score+'</b></td>'+
+    '<td><b>'+px(r.now)+'</b>'+(z?'<small class="gz-in">IN ZONE</small>':"")+'</td>'+
+    '<td>'+px(r.zone[0])+' – '+px(r.zone[1])+'</td><td class="neg">'+px(r.stop)+'</td><td class="pos">'+px(r.t1)+'</td><td>'+(r.rr==null?"—":r.rr.toFixed(1))+'</td>'+
+    '<td>'+(r.retr==null?"—":r.retr.toFixed(0)+"%")+'</td><td class="'+(r.ext>=0?"pos":"neg")+'">'+pct(r.ext)+'</td>'+
+    '<td>'+[r.r15,r.r1h,r.r4h].map(v=>v==null?"—":Math.round(v)).join(" · ")+'</td>'+
+    '<td class="g-when"><b>'+esc(r.rule||"")+'</b><small>'+esc(clock(r.addedAt))+'</small></td><td class="gz-after">'+after+'</td></tr>';}).join("")+'</tbody></table></div>';
+  body.querySelectorAll("tr[data-sym]").forEach(tr=>tr.onclick=()=>{if(typeof openDetail==="function")openDetail(tr.dataset.sym);});
+}
+function cell(a){return !a||!a.n?'<span class="muted">…</span>':'<b class="'+(a.win>=50?"pos":"neg")+'">'+a.win+'%</b> <small>'+pct(a.avg)+' · '+a.n+'</small>';}
+function renderStats(){
+  const st=D.stats,el=$("gz-stats");
+  if(!st||!st.total){el.innerHTML='<p class="g-empty">Statistics appear here after your alerts have fired for an hour or more.</p>';return;}
+  const z=st.zone,small=st.total<20;
+  el.innerHTML='<div class="g-scroll"><table class="g-table gz-stat"><thead><tr><th>Alert</th><th>Coins</th><th>After 1h</th><th>After 4h</th><th>After 24h</th><th>Avg peak</th></tr></thead><tbody>'+
+    st.byRule.map(r=>'<tr><td class="g-coin"><b>'+esc(r.rule)+'</b></td><td>'+r.n+'</td><td>'+cell(r.o1h)+'</td><td>'+cell(r.o4h)+'</td><td>'+cell(r.o24h)+'</td><td class="pos">'+pct(r.peak)+'</td></tr>').join("")+
+    '<tr class="gz-zrow"><td class="g-coin"><b>✦ BEST BUY ZONE entries</b></td><td>'+z.n+'</td><td>'+cell(z.z1h)+'</td><td>'+cell(z.z4h)+'</td><td class="muted">—</td><td class="muted">—</td></tr></tbody></table></div>'+
+    '<p class="muted gz-note">Each cell: share of coins that were higher than at that moment · average move · number of coins. '+(small?"<b>Small sample ("+st.total+" coins) — treat these numbers as a rough guide only.</b> ":"")+'Past results do not guarantee future ones.</p>';
+}
+
+/* ---------- settings ---------- */
+function fillSettings(){
+  if(!D)return;const s=D.settings;
+  $("gz-enabled").checked=!!s.enabled;$("gz-tg").checked=!!s.telegram;$("gz-th").value=s.threshold;$("gz-ext").value=s.extendedPct;$("gz-zf").value=s.zoneFrom;$("gz-zt").value=s.zoneTo;$("gz-av").value=s.avoidPct;$("gz-sb").value=s.stopBufferPct;
+}
+async function call(method,url,body){
+  let pin="";try{pin=localStorage.getItem("nvx-pin")||"";}catch{}
+  if(!pin){pin=(prompt("Enter your alert PIN to change Golden tab settings:")||"").trim();if(!pin)return null;}
+  try{const r=await fetch(url,{method,headers:{"content-type":"application/json","x-alert-pin":pin},body:body?JSON.stringify(body):undefined});const d=await r.json().catch(()=>({}));
+    if(r.status===401){try{localStorage.removeItem("nvx-pin");}catch{}note("Wrong PIN — nothing changed.");return null;}
+    if(!r.ok){note(d.error||"Something went wrong ("+r.status+")");return null;}
+    try{localStorage.setItem("nvx-pin",pin);}catch{}return d;}catch{note("Could not reach the server.");return null;}
+}
+$("gz-set-btn").onclick=()=>{const h=$("gz-settings");h.hidden=!h.hidden;if(!h.hidden)fillSettings();};
+$("gz-save").onclick=async()=>{
+  const d=await call("PUT","/api/buyzone/settings",{enabled:$("gz-enabled").checked,telegram:$("gz-tg").checked,threshold:$("gz-th").value,extendedPct:$("gz-ext").value,zoneFrom:$("gz-zf").value,zoneTo:$("gz-zt").value,avoidPct:$("gz-av").value,stopBufferPct:$("gz-sb").value});
+  if(d){$("gz-msg").textContent="Saved ✓";setTimeout(()=>$("gz-msg").textContent="",2500);await load();fillSettings();}
+};
+$("gz-defaults").onclick=async()=>{if(!confirm("Reset all Golden tab settings to the defaults?"))return;const d=await call("POST","/api/buyzone/settings/reset");if(d){await load();fillSettings();}};
+$("gz-reset").onclick=async()=>{if(!confirm("Delete the collected statistics? (Your alerts and watchlist are not touched.)"))return;const d=await call("DELETE","/api/buyzone/stats");if(d)load();};
+
+/* ---------- background animation (only runs while this tab is open) ---------- */
+function startFx(){
+  const cv=$("gz-fx");if(!cv||fx||matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+  const g=cv.getContext("2d");let W=0,H=0,P=[];
+  const size=()=>{const r=cv.parentElement.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,2);W=cv.width=Math.round(r.width*dpr);H=cv.height=Math.round(r.height*dpr);P=Array.from({length:Math.round(Math.min(70,W/28))},()=>({x:Math.random()*W,y:Math.random()*H,r:(.6+Math.random()*1.8)*dpr,v:(.12+Math.random()*.35)*dpr,a:Math.random()*6.28}));};
+  size();let raf=0,last=0;
+  const tick=t=>{raf=requestAnimationFrame(tick);if(t-last<40)return;last=t;
+    const light=document.documentElement.getAttribute("data-theme")==="light",rgb=light?"184,122,0":"255,202,88";
+    g.clearRect(0,0,W,H);for(const p of P){p.y-=p.v;p.a+=.03;if(p.y<-8){p.y=H+8;p.x=Math.random()*W;}g.fillStyle="rgba("+rgb+","+(.12+.28*(.5+.5*Math.sin(p.a)))+")";g.beginPath();g.arc(p.x,p.y,p.r,0,6.283);g.fill();}};
+  raf=requestAnimationFrame(tick);addEventListener("resize",size);
+  fx={stop(){cancelAnimationFrame(raf);removeEventListener("resize",size);g.clearRect(0,0,W,H);}};
+}
+function stopFx(){if(fx){fx.stop();fx=null;}}
+document.addEventListener("visibilitychange",()=>{if(document.hidden)stopFx();else if(tab==="golden")startFx();});
+
+window.NvxBZ={onPush(d){load();note("✦ BEST BUY ZONE: "+(d.base||d.symbol)+" · score "+d.score);}};
+let init="screener";try{init=location.hash==="#golden"?"golden":localStorage.getItem("nvx-tab")||"screener";}catch{}
+setTab(init,false);load();
+setInterval(()=>{if(tab==="golden"&&!document.hidden)load();},5000);
+setInterval(()=>{if(tab!=="golden"&&!document.hidden)load();},30000);
+})();

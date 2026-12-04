@@ -121,6 +121,35 @@ html[data-theme="light"] .hc-rsi.z-strong{color:#ab6407}
 html[data-theme="light"] .hc-rsi.z-weak,html[data-theme="light"] .hc-rsi.z-oversold{color:#158279}
 html[data-theme="light"] .hc-rsi.z-neutral{color:#3c4653}
 html[data-theme="light"] .hc-gold{color:#9f6d00}
+html[data-theme="light"] .tabs{background:#f6f7f9;border-bottom:1px solid #dde3ea}
+html[data-theme="light"] .tab{color:#515c6a}
+html[data-theme="light"] .tab:hover{color:#0e141e}
+html[data-theme="light"] .tab.on{color:#0e141e;border-bottom-color:#2f7bff;background:#ffffff}
+html[data-theme="light"] .tab-gold.on{color:#9f6d00;border-bottom-color:#ffca58}
+html[data-theme="light"] .tab b{color:#faf6ed}
+html[data-theme="light"] .gz .panel{background:rgba(254,254,254,0.902)}
+html[data-theme="light"] .gz-chip{background:#f4f5f8;border:1px solid #d1d7de;color:#1d242e}
+html[data-theme="light"] .gz-chip.on{background:#171d28;color:#f0f2f6;border-color:#1e2736}
+html[data-theme="light"] .gz-chip.s-BUY{color:#118460}
+html[data-theme="light"] .gz-chip.s-BUY.on{background:#19c992;color:#edfaf6;border-color:#19c992}
+html[data-theme="light"] .gz-chip.s-EXTENDED{color:#ab6407}
+html[data-theme="light"] .gz-chip.s-AVOID{color:#ef002a}
+html[data-theme="light"] .gz-form label{color:#1d242e}
+html[data-theme="light"] .gz-form small{color:#515c6a}
+html[data-theme="light"] .gz-form input[type=number]{background:#fdfdfe;border:1px solid #d1d7de;color:#0e141e}
+html[data-theme="light"] .gz-nm{color:#515c6a}
+html[data-theme="light"] .gz-st small,html[data-theme="light"] .gz-table td small{color:#515c6a}
+html[data-theme="light"] .gz-badge{background:#e2e5eb;color:#121822}
+html[data-theme="light"] .gz-badge.s-BUY{color:#edfaf6}
+html[data-theme="light"] .gz-badge.s-WATCH{background:#d1ddef;color:#1a69ff}
+html[data-theme="light"] .gz-badge.s-EXTENDED{background:#f6eee2;color:#ab6407}
+html[data-theme="light"] .gz-badge.s-AVOID{background:#f2e0e4;color:#ef002a}
+html[data-theme="light"] .gz-r.s-BUY{background:linear-gradient(90deg,#f8fcfb,#fefefe)}
+html[data-theme="light"] .gz-bar{background:#e6e9ec}
+html[data-theme="light"] td .gz-in{color:#0d835e}
+html[data-theme="light"] .pos{color:#0d835e}
+html[data-theme="light"] .neg{color:#eb0023}
+html[data-theme="light"] .gz-zrow td{background:#f5f7f9}
 
 /* ---- hand-written Day rules ---- */
 html[data-theme="light"]{color-scheme:light;--bg:#eef2f7;--panel:#ffffff;--panel2:#f4f7fb;--line:#d6dde8;--muted:#5b6a7f;--text:#101826;--blue:#2868f5}

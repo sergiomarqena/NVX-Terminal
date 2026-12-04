@@ -2,6 +2,7 @@ import express from "express";
 import {WebSocketServer,WebSocket} from "ws";
 import {createServer} from "node:http";
 import {createAlerts} from "./alerts.js";
+import {createBuyZone} from "./buyzone.js";
 import {createMcap} from "./mcap.js";
 import fs from "node:fs";
 
@@ -122,7 +123,8 @@ async function refreshTickers(){
   const rows=await get("/api/v3/ticker/24hr",40),stats=new Map(rows.map(t=>[t.symbol,t])),now=Date.now();
   for(const c of state.coins.values()){const t=stats.get(c.symbol);if(t){Object.assign(c,tickerMap(t),{updatedAt:now,tickAt:now});applyTick(c,now);}}
   rankCoins();applyMcap(true);state.lastUpdate=now;state.tickAt=now;dirty=true;
-  try{alerts.evaluate();}catch(e){logErr(e);}}
+  try{alerts.evaluate();}catch(e){logErr(e);}
+  try{buyzone.evaluate();}catch(e){logErr(e);}}
 
 /* ---- MEXC futures open interest ------------------------------------------------------------- */
 async function futGet(path){const r=await fetch(FUT+path,{headers:{"user-agent":"NORDVEX-RSI-Screener/2.0"},signal:AbortSignal.timeout(15000)});if(!r.ok)throw new Error("MEXC futures HTTP "+r.status+" "+path);const d=await r.json();if(d.success===false||(d.code!==undefined&&d.code!==0&&d.code!==200))throw new Error("MEXC futures "+d.code+": "+(d.message||"request failed"));return d.data;}
@@ -204,6 +206,7 @@ app.get("/api/klines",async(req,res)=>{
   if(!REST_TF[iv])return res.status(400).json({error:"Unsupported interval."});
   try{res.json(await klines(symbol,iv,limit));}catch(e){res.status(502).json({error:e.message});}});
 const alerts=createAlerts({app,coins:()=>state.coins,calc,rsi,TF,TF_MS,klines,broadcast,logErr,ready:()=>state.progress.percent>=90});
+const buyzone=createBuyZone({app,coins:()=>state.coins,calc,rsi,alerts,broadcast,logErr});
 app.get("/api/backtest",async(req,res)=>{try{if(limited(req,30))return res.status(429).json({error:"Too many requests."});const symbol=String(req.query.symbol||"").toUpperCase();if(!/^[A-Z0-9]{4,24}$/.test(symbol))return res.status(400).json({error:"Invalid symbol."});const rows=await get("/api/v3/klines?symbol="+symbol+"&interval=4h&limit=500",2),closes=rows.map(x=>num(x[4])),values=closes.map((_,i)=>i<PERIOD?null:rsi(closes.slice(0,i+1)));let entry=null,trades=[];for(let i=PERIOD+1;i<values.length;i++){const p=values[i-1],v=values[i];if(p==null||v==null)continue;if(entry===null&&p<30&&v>=30)entry={price:closes[i],time:num(rows[i][0])};else if(entry&&v>=50){trades.push({entry:entry.price,exit:closes[i],returnPct:(closes[i]-entry.price)/entry.price*100,entryTime:entry.time,exitTime:num(rows[i][0])});entry=null;}}const wins=trades.filter(t=>t.returnPct>0).length,net=trades.reduce((a,t)=>a+t.returnPct,0);let equity=0,peak=0,maxDd=0;for(const t of trades){equity+=t.returnPct;peak=Math.max(peak,equity);maxDd=Math.max(maxDd,peak-equity);}res.json({symbol,timeframe:"4h",period:14,historyBars:rows.length,trades:trades.length,wins,losses:trades.length-wins,winRate:trades.length?wins/trades.length*100:null,netReturnPct:net,maxDrawdownPct:maxDd,latestTrades:trades.slice(-8).reverse(),method:"Educational RSI-14 illustration: cross back above 30, exit at 50.",disclaimer:"Historical illustration only; excludes fees and slippage. Not a prediction or recommendation."});}catch(e){res.status(502).json({error:e.message});}});
 server.on("upgrade",(req,socket,head)=>{if(req.url!=="/ws")return socket.destroy();wss.handleUpgrade(req,socket,head,ws=>wss.emit("connection",ws,req));});
 wss.on("connection",ws=>{ws.send(JSON.stringify({type:"hello",data:{status:state.status,coins:state.coins.size,listed:state.universe.length,build:BUILD,settings:alerts.settings()}}));if(state.coins.size)ws.send(JSON.stringify({type:"market",data:marketPayload()}));});
