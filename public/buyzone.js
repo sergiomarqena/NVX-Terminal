@@ -138,8 +138,8 @@ function startFx(){
   const rings=[{r:1,w:.016,gap:[.2,.55,.15],v:.18},{r:.86,w:.03,gap:[.45,.2,.2],v:-.26},{r:.72,w:.012,gap:[.1,.35,.4],v:.34},{r:.58,w:.022,gap:[.3,.3,.3],v:-.45},{r:.4,w:.014,gap:[.5,.1,.3],v:.6}];
   const t0=performance.now();let raf=0,last=0;
   function frame(t){
-    const T=(t-t0)/1000,light=document.documentElement.getAttribute("data-theme")==="light",rgb=light?"22,104,190":accent,k=light?.8:1;
-    const cx=W/2,cy=H*.46,R=Math.min(W,H)*.3;
+    const T=(t-t0)/1000,light=document.documentElement.getAttribute("data-theme")==="light",glass=document.documentElement.getAttribute("data-theme")==="glass",rgb=light?"22,104,190":accent,k=light?.8:glass?1.6:1;
+    const cx=W/2,cy=H*.46,R=Math.min(W,H)*(glass?.36:.3);
     g.clearRect(0,0,W,H);g.lineCap="round";
     const stroke=(a,w,al)=>{g.lineWidth=w;g.strokeStyle="rgba("+rgb+","+(al*k)+")";g.stroke();};
     /* outer tick ring */

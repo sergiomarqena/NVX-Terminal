@@ -17,7 +17,7 @@ function legend(){const el=document.getElementById("vma-val");if(!el||!cache.len
 const local=t=>new Date(t*1000);
 const precisionFor=p=>p>0?Math.max(2,Math.min(10,4-Math.floor(Math.log10(p)))):2;
 /* chart colours follow the Day / Night theme */
-const pal=()=>document.documentElement.getAttribute("data-theme")==="light"?{bg:"#ffffff",text:"#586579",grid:"#e8edf4",border:"#d2dae6",rsi:"#2f62d6",ma:"#d08a00"}:{bg:"#0d1219",text:"#8d9aab",grid:"#161e29",border:"#232d3a",rsi:"#8fb2ff",ma:"#f5b83d"};
+const pal=()=>document.documentElement.getAttribute("data-theme")==="glass"?{bg:"#0a1220",text:"#a7b8d2",grid:"#16233b",border:"#28395a",rsi:"#9fc0ff",ma:"#ffc65a"}:document.documentElement.getAttribute("data-theme")==="light"?{bg:"#ffffff",text:"#586579",grid:"#e8edf4",border:"#d2dae6",rsi:"#2f62d6",ma:"#d08a00"}:{bg:"#0d1219",text:"#8d9aab",grid:"#161e29",border:"#232d3a",rsi:"#8fb2ff",ma:"#f5b83d"};
 const baseOpts=(h)=>({autoSize:true,layout:{background:{type:"solid",color:pal().bg},textColor:pal().text,fontSize:11,attributionLogo:false},
   grid:{vertLines:{color:pal().grid},horzLines:{color:pal().grid}},crosshair:{mode:0},rightPriceScale:{borderColor:pal().border},
   localization:{timeFormatter:t=>local(t).toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false})},

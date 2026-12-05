@@ -1,0 +1,38 @@
+/* GL (glass) theme — a glossy, vivid take on Night. Panels stay solid-dark with glass edges and a specular sheen,
+   and both animations (scatter + Golden tab) are drawn brighter so they read clearly. Only active with data-theme="glass". */
+html[data-theme="glass"]{color-scheme:dark;--bg:#050810;--panel:#101a2e;--panel2:#18284a;--line:rgba(130,170,255,.24);--muted:#a7b8d2;--text:#f4f8ff;--blue:#3a7bff}
+html[data-theme="glass"] body{background:#050810;color:var(--text)}
+html[data-theme="glass"] body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:
+ radial-gradient(60vmax 44vmax at 8% 0%,rgba(58,123,255,.42),transparent 62%),
+ radial-gradient(54vmax 44vmax at 96% 12%,rgba(150,96,255,.32),transparent 60%),
+ radial-gradient(62vmax 48vmax at 78% 100%,rgba(0,220,175,.30),transparent 60%),
+ radial-gradient(40vmax 30vmax at 2% 96%,rgba(255,176,70,.16),transparent 60%)}
+/* surfaces */
+html[data-theme="glass"] .panel,html[data-theme="glass"] .metric-card{background:linear-gradient(180deg,rgba(255,255,255,.085),rgba(255,255,255,0) 34%),linear-gradient(145deg,#16233f,#0d1628);border:1px solid rgba(140,180,255,.26);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),inset 0 0 0 1px rgba(255,255,255,.03),0 12px 34px rgba(0,0,0,.5);border-radius:12px}
+html[data-theme="glass"] .topbar{background:linear-gradient(180deg,rgba(40,62,110,.96),rgba(12,20,38,.96));border-bottom:1px solid rgba(140,180,255,.3);box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 6px 24px rgba(0,0,0,.45)}
+html[data-theme="glass"] .tabs{background:rgba(8,14,28,.92);border-bottom:1px solid rgba(140,180,255,.2)}
+html[data-theme="glass"] .tab.on{background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.04));box-shadow:inset 0 1px 0 rgba(255,255,255,.25)}
+html[data-theme="glass"] .detail-drawer,html[data-theme="glass"] .modal-card,html[data-theme="glass"] .hover-card{background:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,0) 30%),linear-gradient(160deg,#17264a,#0c1527);border-color:rgba(140,180,255,.34);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 18px 50px rgba(0,0,0,.6)}
+html[data-theme="glass"] .modal{background:rgba(2,6,16,.62);backdrop-filter:blur(8px)}
+html[data-theme="glass"] .al-card,html[data-theme="glass"] .al-rule{background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,0)),#0e1830;border-color:rgba(140,180,255,.22)}
+/* controls */
+html[data-theme="glass"] .btn,html[data-theme="glass"] .icon-btn,html[data-theme="glass"] .chip,html[data-theme="glass"] .tl-chip,html[data-theme="glass"] .gz-chip,html[data-theme="glass"] .zbtn,html[data-theme="glass"] select,html[data-theme="glass"] input{background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.04));border:1px solid rgba(150,190,255,.34);color:var(--text);box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
+html[data-theme="glass"] .btn:hover,html[data-theme="glass"] .chip:hover,html[data-theme="glass"] .gz-chip:hover{background:linear-gradient(180deg,rgba(255,255,255,.26),rgba(255,255,255,.08));border-color:rgba(170,205,255,.6)}
+html[data-theme="glass"] .btn.primary{background:linear-gradient(180deg,#5b95ff,#2a62e6);border-color:#8db3ff;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 4px 16px rgba(58,123,255,.4)}
+html[data-theme="glass"] .btn.toggle.on{background:linear-gradient(180deg,#2c5fb8,#173a78);border-color:#8db3ff}
+html[data-theme="glass"] .chip.active,html[data-theme="glass"] .gz-chip.on{background:linear-gradient(180deg,#ffffff,#d9e4f7);color:#0b1426;border-color:#fff}
+html[data-theme="glass"] .gz-form input[type=number]{background:#0b1426;border-color:rgba(150,190,255,.34)}
+/* tables */
+html[data-theme="glass"] th{background:#14213b;color:#b7c7e2}
+html[data-theme="glass"] th:nth-child(2){background:#14213b}
+html[data-theme="glass"] td:nth-child(2){background:#0f1930;box-shadow:1px 0 0 rgba(140,180,255,.2)}
+html[data-theme="glass"] th.sorted{background:#1c2f55}
+html[data-theme="glass"] tbody tr:hover td{background:rgba(120,170,255,.1)}
+html[data-theme="glass"] tbody tr:hover td:nth-child(2){background:#1a2c52}
+/* the scatter: its own animation sits in a glass frame, brighter */
+html[data-theme="glass"] .plot-wrap{border-radius:10px;box-shadow:inset 0 0 0 1px rgba(150,190,255,.3),inset 0 0 60px rgba(40,226,200,.1),0 0 28px rgba(58,123,255,.2)}
+html[data-theme="glass"] #bg-fx{filter:saturate(1.35) brightness(1.15)}
+/* Golden tab */
+html[data-theme="glass"] .gz .panel{background:linear-gradient(180deg,rgba(255,255,255,.085),rgba(255,255,255,0) 34%),linear-gradient(145deg,rgba(22,36,66,.7),rgba(10,18,34,.74))}
+html[data-theme="glass"] #gz-fx{filter:saturate(1.3) brightness(1.2)}
+html[data-theme="glass"] .gz-guard{background:rgba(70,18,36,.9)}

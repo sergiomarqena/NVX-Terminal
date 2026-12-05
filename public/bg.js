@@ -8,7 +8,8 @@ const ctx=canvas.getContext("2d");
 if(!ctx)return;
 
 const TEAL=[38,226,190];                       // ray / ring colour
-const rgba=(a,c=TEAL)=>"rgba("+c[0]+","+c[1]+","+c[2]+","+a.toFixed(3)+")";
+let boost=1;                                    // GL theme draws everything brighter
+const rgba=(a,c=TEAL)=>"rgba("+c[0]+","+c[1]+","+c[2]+","+Math.min(1,a*boost).toFixed(3)+")";
 const rand=(a,b)=>a+Math.random()*(b-a);
 const TAU=Math.PI*2;
 const Z_FAR=1,Z_NEAR=0.06;                    // depth range; screen radius = scale / z
@@ -56,8 +57,10 @@ const fade=(z)=>Math.min(1,(Z_FAR*1.05-z)*7)*Math.min(1,(z-Z_NEAR)*9); // fade i
 /* ---- drawing ----------------------------------------------------------------------------- */
 function draw(){
   ctx.clearRect(0,0,W,H);
-  // base field: near-black with the faint violet cast of the source footage
-  ctx.fillStyle="#09080c";ctx.fillRect(0,0,W,H);
+  const glass=document.documentElement.getAttribute("data-theme")==="glass";boost=glass?1.7:1;
+  // base field: near-black with the faint violet cast of the source footage (GL: deep blue glass)
+  if(glass){const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,"#0a1a38");g.addColorStop(1,"#060d1d");ctx.fillStyle=g;}else ctx.fillStyle="#09080c";
+  ctx.fillRect(0,0,W,H);
   const maxR=Math.hypot(W,H)*0.55;
 
   ctx.lineCap="round";
@@ -101,7 +104,7 @@ function draw(){
   }
   // dark central void, as in the reference
   const v=ctx.createRadialGradient(cx,cy,0,cx,cy,maxR*0.2);
-  v.addColorStop(0,"rgba(5,4,7,1)");v.addColorStop(0.6,"rgba(5,4,7,.92)");v.addColorStop(1,"rgba(5,4,7,0)");
+  {const vc=glass?"6,12,28":"5,4,7";v.addColorStop(0,"rgba("+vc+","+(glass?.85:1)+")");v.addColorStop(0.6,"rgba("+vc+","+(glass?.7:.92)+")");v.addColorStop(1,"rgba("+vc+",0)");}
   ctx.fillStyle=v;ctx.fillRect(0,0,W,H);
 }
 
