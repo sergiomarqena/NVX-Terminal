@@ -24,9 +24,28 @@ function setTab(t,save){
 document.querySelectorAll("#tabs .tab").forEach(b=>b.onclick=()=>setTab(b.dataset.tab,true));
 
 /* ---------- data ---------- */
+/* a good coin showed up -> golden light + chime + voice (de-duplicated, because the server push and the poll can both see it) */
+const firedKey=new Map();
+function good(kind,items){
+  const fresh=items.filter(x=>{const k=kind+"|"+x.symbol,t=firedKey.get(k);if(t&&Date.now()-t<10*60000)return false;firedKey.set(k,Date.now());return true;});
+  if(!fresh.length||!window.NvxFx)return;
+  NvxFx.good(kind,fresh);
+  note({buy:"✦ BEST BUY: ",leg:"🚀 2ND LEG: ",radar:"🛰 EARLY PUMP: "}[kind]+fresh.slice(0,3).map(x=>x.base).join(", "));
+}
+let prevStatus=null,seenRadar=null;
+function watchGood(){
+  if(D){const cur=new Map(D.items.map(i=>[i.symbol,i.status]));
+    if(prevStatus){for(const kind of[["BUY","buy"],["LEG2","leg"]]){const n=D.items.filter(i=>i.status===kind[0]&&prevStatus.get(i.symbol)!==kind[0]);if(n.length)good(kind[1],n);}}
+    prevStatus=cur;}
+  if(D&&window.NvxFx)NvxFx.setHold(D.items.some(i=>i.status==="BUY"||i.status==="LEG2")?.22:0);
+  if(RD){const ids=new Set((RD.items||[]).map(e=>e.id));
+    if(seenRadar){const n=(RD.items||[]).filter(e=>!seenRadar.has(e.id)&&Date.now()-e.at<5*60000);if(n.length)good("radar",n);}
+    seenRadar=ids;}
+}
 async function load(){
   try{const r=await fetch("/api/buyzone",{cache:"no-store"});if(!r.ok)return;D=await r.json();off=Date.now()-D.now;render();}catch{}
   try{const r=await fetch("/api/radar",{cache:"no-store"});if(r.ok){RD=await r.json();renderRadar();}}catch{}
+  watchGood();
 }
 function why(r){
   const p=r.parts||{};
@@ -85,7 +104,6 @@ function renderStats(){
 function fillSettings(){
   if(!D)return;const s=D.settings;
   $("gz-enabled").checked=!!s.enabled;$("gz-tg").checked=!!s.telegram;$("gz-th").value=s.threshold;$("gz-ext").value=s.extendedPct;$("gz-zf").value=s.zoneFrom;$("gz-zt").value=s.zoneTo;$("gz-av").value=s.avoidPct;$("gz-sb").value=s.stopBufferPct;$("gz-legon").checked=s.legOn!==false;$("gz-legch").value=s.legChasePct;$("gz-btcon").checked=s.btcGuard!==false;$("gz-btcpct").value=s.btcDropPct;
-  if(RD){const r=RD.settings;$("gz-rd-on").checked=!!r.enabled;$("gz-rd-tg").checked=!!r.telegram;$("gz-rd-move").value=r.movePct;$("gz-rd-vol").value=r.volMult;$("gz-rd-minv").value=r.minQuoteVolume;$("gz-rd-cap").value=r.maxHourPct;$("gz-rd-cd").value=r.cooldownH;}
 }
 function renderRadar(){
   const el=$("gz-rd-body");if(!el||!RD)return;
@@ -103,6 +121,18 @@ function renderRadar(){
   const st=RD.stats,se=$("gz-rd-stats");
   se.innerHTML=st&&st.total?'<p class="muted gz-note">Radar record ('+st.total+' hits): after 15 min '+cell1(st.o15)+' · after 1 h '+cell1(st.o1h)+' · after 4 h '+cell1(st.o4h)+(st.peak!=null?' · average peak '+pct(st.peak):"")+'. Past results do not guarantee future ones.</p>':"";
 }
+function fillRadar(){
+  if(!RD)return;const r=RD.settings;
+  $("gz-rd-on").checked=!!r.enabled;$("gz-rd-tg").checked=!!r.telegram;$("gz-rd-move").value=r.movePct;$("gz-rd-vol").value=r.volMult;$("gz-rd-minv").value=r.minQuoteVolume;
+  $("gz-rd-cap").value=r.maxHourPct;$("gz-rd-cd").value=r.cooldownH;$("gz-rd-max").value=r.maxPerHour;$("gz-rd-big").checked=r.excludeBig!==false;$("gz-rd-excl").value=(r.excludeList||[]).join(" ");
+  if(RD.bigList)$("gz-rd-biglist").textContent=RD.bigList.slice(0,22).join(", ")+" … ("+RD.bigList.length+" coins incl. stablecoins)";
+}
+$("gz-rd-cfg").onclick=()=>{const f=$("gz-rd-set");f.hidden=!f.hidden;if(!f.hidden)fillRadar();};
+$("gz-rd-save").onclick=async()=>{
+  const d=await call("PUT","/api/radar/settings",{enabled:$("gz-rd-on").checked,telegram:$("gz-rd-tg").checked,movePct:$("gz-rd-move").value,volMult:$("gz-rd-vol").value,minQuoteVolume:$("gz-rd-minv").value,maxHourPct:$("gz-rd-cap").value,cooldownH:$("gz-rd-cd").value,maxPerHour:$("gz-rd-max").value,excludeBig:$("gz-rd-big").checked,excludeList:$("gz-rd-excl").value});
+  if(d){$("gz-rd-msg").textContent="Saved ✓";setTimeout(()=>$("gz-rd-msg").textContent="",2500);await load();fillRadar();}
+};
+$("gz-rd-defaults").onclick=async()=>{if(!confirm("Reset the Early Pump Radar settings to the defaults?"))return;const d=await call("POST","/api/radar/settings/reset");if(d){await load();fillRadar();}};
 const cell1=a=>!a||!a.n?"…":a.win+"% up (avg "+pct(a.avg)+", "+a.n+" coins)";
 async function call(method,url,body){
   let pin="";try{pin=localStorage.getItem("nvx-pin")||"";}catch{}
@@ -115,10 +145,9 @@ async function call(method,url,body){
 $("gz-set-btn").onclick=()=>{const h=$("gz-settings");h.hidden=!h.hidden;if(!h.hidden)fillSettings();};
 $("gz-save").onclick=async()=>{
   const d=await call("PUT","/api/buyzone/settings",{enabled:$("gz-enabled").checked,telegram:$("gz-tg").checked,threshold:$("gz-th").value,extendedPct:$("gz-ext").value,zoneFrom:$("gz-zf").value,zoneTo:$("gz-zt").value,avoidPct:$("gz-av").value,stopBufferPct:$("gz-sb").value,legOn:$("gz-legon").checked,legChasePct:$("gz-legch").value,btcGuard:$("gz-btcon").checked,btcDropPct:$("gz-btcpct").value});
-  if(d)await call("PUT","/api/radar/settings",{enabled:$("gz-rd-on").checked,telegram:$("gz-rd-tg").checked,movePct:$("gz-rd-move").value,volMult:$("gz-rd-vol").value,minQuoteVolume:$("gz-rd-minv").value,maxHourPct:$("gz-rd-cap").value,cooldownH:$("gz-rd-cd").value});
   if(d){$("gz-msg").textContent="Saved ✓";setTimeout(()=>$("gz-msg").textContent="",2500);await load();fillSettings();}
 };
-$("gz-defaults").onclick=async()=>{if(!confirm("Reset all Golden tab settings to the defaults?"))return;const d=await call("POST","/api/buyzone/settings/reset");if(d){await call("POST","/api/radar/settings/reset");await load();fillSettings();}};
+$("gz-defaults").onclick=async()=>{if(!confirm("Reset all Golden tab settings to the defaults?"))return;const d=await call("POST","/api/buyzone/settings/reset");if(d){await load();fillSettings();}};
 $("gz-rd-clear").onclick=async()=>{if(!confirm("Clear the radar list and its record?"))return;const d=await call("DELETE","/api/radar/log");if(d)load();};
 $("gz-reset").onclick=async()=>{if(!confirm("Delete the collected statistics? (Your alerts and watchlist are not touched.)"))return;const d=await call("DELETE","/api/buyzone/stats");if(d)load();};
 
@@ -138,7 +167,7 @@ function startFx(){
   const rings=[{r:1,w:.016,gap:[.2,.55,.15],v:.18},{r:.86,w:.03,gap:[.45,.2,.2],v:-.26},{r:.72,w:.012,gap:[.1,.35,.4],v:.34},{r:.58,w:.022,gap:[.3,.3,.3],v:-.45},{r:.4,w:.014,gap:[.5,.1,.3],v:.6}];
   const t0=performance.now();let raf=0,last=0;
   function frame(t){
-    const T=(t-t0)/1000,light=document.documentElement.getAttribute("data-theme")==="light",glass=document.documentElement.getAttribute("data-theme")==="glass",rgb=light?"22,104,190":accent,k=light?.8:glass?1.6:1;
+    const T=(t-t0)/1000,light=document.documentElement.getAttribute("data-theme")==="light",glass=document.documentElement.getAttribute("data-theme")==="glass",rgb=light?"22,104,190":(window.NvxFx?NvxFx.rgb().join(","):accent),k=(light?.8:glass?1.3:1)*(window.NvxFx?NvxFx.boost():1);
     const cx=W/2,cy=H*.46,R=Math.min(W,H)*(glass?.36:.3);
     g.clearRect(0,0,W,H);g.lineCap="round";
     const stroke=(a,w,al)=>{g.lineWidth=w;g.strokeStyle="rgba("+rgb+","+(al*k)+")";g.stroke();};
@@ -180,9 +209,9 @@ function startFx(){
 function stopFx(){if(fx){fx.stop();fx=null;}}
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopFx();else if(tab==="golden")startFx();});
 
-window.NvxBZ={onPush(d){load();note("✦ BEST BUY ZONE: "+(d.base||d.symbol)+" · score "+d.score);}};
+window.NvxBZ={onPush(d){load();},onRadar(d){load();}};
 let init="screener";try{init=location.hash==="#golden"?"golden":localStorage.getItem("nvx-tab")||"screener";}catch{}
 setTab(init,false);load();
 setInterval(()=>{if(tab==="golden"&&!document.hidden)load();},5000);
-setInterval(()=>{if(tab!=="golden"&&!document.hidden)load();},30000);
+setInterval(()=>{if(tab!=="golden"&&!document.hidden)load();},15000);
 })();

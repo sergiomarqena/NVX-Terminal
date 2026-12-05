@@ -127,7 +127,7 @@ export function createBuyZone({app,coins,calc,rsi,alerts,broadcast,logErr}){
 
   /* Telegram + on-page notice when a coin first reaches the buy zone */
   function notify(g,c,m,it){
-    try{broadcast("buyzone",{symbol:g.symbol,base:g.base,score:m.score});}catch{}
+    try{broadcast("buyzone",{symbol:g.symbol,base:g.base,score:m.score,kind:m.status==="LEG2"?"leg":"buy"});}catch{}
     if(!S().telegram)return;
     const f=x=>{const v=sig(x);return v==null?"—":String(v);};
     const L2=m.status==="LEG2";

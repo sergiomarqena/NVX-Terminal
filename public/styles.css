@@ -207,3 +207,10 @@ td .gz-in{color:#19c992;font-weight:800;font-size:9px}
 .gz-radar .gz-rd-warm{padding:14px 18px;color:#8b97ab;font-size:13px}
 .gz-rd-btn{padding:3px 9px;font-size:12px}
 .gz-radar .gz-rd-new{box-shadow:inset 3px 0 0 #37b6f0}
+
+/* Early Pump Radar: own settings, HD view */
+.gz-rd-tools{display:flex;gap:8px;align-items:center}
+.gz-rd-set{margin:0;padding:14px 18px 6px;border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px 18px}
+.gz-rd-set .gz-wide{grid-column:1/-1}
+.gz-rd-set textarea{width:100%;padding:8px;background:#0f141b;border:1px solid #2f3946;border-radius:8px;color:#e8edf5;font:inherit;resize:vertical}
+.hd-btn{border-color:#8a7430}

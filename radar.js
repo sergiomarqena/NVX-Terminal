@@ -7,18 +7,22 @@ import fs from "node:fs";
 import path from "node:path";
 
 const MIN=60000,H=3600000,KEEP=400,SAMPLE_MS=28000,MAXS=140,WARM_MIN=20;
-const DEF={enabled:true,telegram:false,movePct:2,volMult:3,minQuoteVolume:300000,maxHourPct:15,cooldownH:6};
+/* "big coins" preset the radar can skip: majors, large caps, memes everyone knows, stablecoins and wrapped assets */
+const BIG="BTC ETH BNB SOL XRP ADA DOGE TRX TON AVAX LINK DOT POL MATIC LTC BCH SHIB PEPE XLM ATOM UNI NEAR ETC FIL APT ARB OP HBAR ICP INJ SUI AAVE ALGO VET XMR CRO TAO RENDER RNDR FET WIF BONK FLOKI TIA SEI IMX GRT MKR LDO STX THETA FTM S RUNE EGLD XTZ EOS KAS TRUMP WLD JUP ENA PENDLE ONDO PYTH JTO STRK XAUT PAXG USDC USDT FDUSD TUSD DAI USDE USD1 USDD WBTC WETH STETH WSTETH CBBTC".split(" ");
+const DEF={enabled:true,telegram:false,movePct:2,volMult:3,minQuoteVolume:300000,maxHourPct:15,cooldownH:6,excludeBig:true,excludeList:[],maxPerHour:6};
 const clamp=(v,a,b,d)=>{v=Number(v);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d;};
 const r1=x=>x==null||!Number.isFinite(x)?null:Math.round(x*10)/10;
 const r2=x=>x==null||!Number.isFinite(x)?null:Math.round(x*100)/100;
 const sig=x=>{if(!(x>0))return null;const d=x>=100?2:x>=1?4:x>=.01?6:8;return Number(x.toFixed(d));};
 
-export function createRadar({app,coins,calc,alerts,logErr}){
+export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
   const DIR=process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH||path.join(process.cwd(),"data"),FILE=path.join(DIR,"radar.json");
   let db={settings:{...DEF},events:[]};
   try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={settings:{...DEF,...(d.settings||{})},events:Array.isArray(d.events)?d.events:[]};}catch{}
   const hist=new Map();                                  // symbol -> {t:[],p:[],q:[]}
-  let saveT=null,view={items:[],at:0},firstAt=0;
+  let saveT=null,view={items:[],at:0},firstAt=0,sent=[];
+  const bigSet=new Set(BIG);
+  const skipped=(c,s)=>{const b=String(c.base||"").toUpperCase();return (s.excludeBig&&bigSet.has(b))||(s.excludeList||[]).includes(b);};
   const S=()=>db.settings;
   const save=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(FILE+".tmp",JSON.stringify(db));fs.renameSync(FILE+".tmp",FILE);}catch(e){logErr(e);}},500);};
 
@@ -48,7 +52,7 @@ export function createRadar({app,coins,calc,alerts,logErr}){
     const map=coins(),now=Date.now(),s=S();let dirty=false;if(!firstAt)firstAt=now;
     let futOnly=false;try{futOnly=!!alerts.settings().futuresOnly;}catch{}
     for(const c of map.values()){
-      if(!(c.price>0))continue;
+      if(!(c.price>0)||skipped(c,s))continue;
       let h=hist.get(c.symbol);if(!h){h={t:[],p:[],q:[]};hist.set(c.symbol,h);}
       if(h.t.length&&now-h.t[h.t.length-1]<SAMPLE_MS)continue;                       // one sample per ~30 s
       h.t.push(now);h.p.push(c.price);h.q.push(c.quoteVolume||0);
@@ -58,6 +62,7 @@ export function createRadar({app,coins,calc,alerts,logErr}){
       if(db.events.some(e=>e.symbol===c.symbol&&now-e.at<s.cooldownH*H))continue;
       const ev={id:c.symbol+"|"+now,symbol:c.symbol,base:c.base,name:c.mcapName||null,at:now,price:c.price,move:r2(d.move),surge:r1(d.surge),hour:r1(d.hour),r15:r1(d.r15),qv:Math.round(c.quoteVolume||0),peak:0};
       db.events.push(ev);dirty=true;notify(ev);
+      try{broadcast("radar",{id:ev.id,symbol:ev.symbol,base:ev.base,move:ev.move,surge:ev.surge});}catch{}
     }
     /* drop history of coins that vanished */
     if(hist.size>map.size+50)for(const k of hist.keys())if(!map.has(k))hist.delete(k);
@@ -76,6 +81,9 @@ export function createRadar({app,coins,calc,alerts,logErr}){
 
   function notify(e){
     if(!S().telegram)return;
+    const cap=S().maxPerHour,now=Date.now();sent=sent.filter(t=>now-t<H);
+    if(cap>0&&sent.length>=cap){e.muted=true;return;}                                  // hourly Telegram cap reached: still listed on the page, no message
+    sent.push(now);
     const f=x=>{const v=sig(x);return v==null?"—":String(v);};
     const lines=["🛰 EARLY PUMP · "+e.base,"+"+e.move.toFixed(1)+"% in 10 min · volume "+e.surge.toFixed(1)+"× its normal rate","Price "+f(e.price)+" · up "+e.hour.toFixed(1)+"% in the last hour"+(e.r15!=null?" · RSI 15m "+e.r15.toFixed(0):""),
       "Early flag only: it may still fade. Check the chart, use a stop. Not financial advice."];
@@ -89,13 +97,16 @@ export function createRadar({app,coins,calc,alerts,logErr}){
   }
   const warm=()=>{let best=0;for(const h of hist.values())if(h.t.length)best=Math.max(best,(Date.now()-h.t[0])/MIN);return Math.min(WARM_MIN,Math.floor(best));};
 
-  app.get("/api/radar",(_q,res)=>res.json({settings:S(),...view,stats:stats(),warm:warm(),warmNeed:WARM_MIN,now:Date.now()}));
+  app.get("/api/radar",(_q,res)=>res.json({settings:S(),bigList:BIG,...view,stats:stats(),warm:warm(),warmNeed:WARM_MIN,now:Date.now()}));
   app.put("/api/radar/settings",alerts.auth,(req,res)=>{
     const b=req.body||{},s=S();
     if("enabled" in b)s.enabled=!!b.enabled;if("telegram" in b)s.telegram=!!b.telegram;
     s.movePct=clamp(b.movePct??s.movePct,.5,20,DEF.movePct);s.volMult=clamp(b.volMult??s.volMult,1.5,30,DEF.volMult);
     s.minQuoteVolume=clamp(b.minQuoteVolume??s.minQuoteVolume,0,5e7,DEF.minQuoteVolume);s.maxHourPct=clamp(b.maxHourPct??s.maxHourPct,3,100,DEF.maxHourPct);
     s.cooldownH=clamp(b.cooldownH??s.cooldownH,.5,48,DEF.cooldownH);
+    if("excludeBig" in b)s.excludeBig=!!b.excludeBig;
+    if("excludeList" in b){const raw=Array.isArray(b.excludeList)?b.excludeList:String(b.excludeList||"").split(/[\s,;]+/);s.excludeList=[...new Set(raw.map(x=>String(x).toUpperCase().replace(/USDT$/,"").replace(/[^A-Z0-9]/g,"")).filter(Boolean))].slice(0,200);}
+    s.maxPerHour=Math.round(clamp(b.maxPerHour??s.maxPerHour,0,60,DEF.maxPerHour));
     save();res.json({ok:true,settings:s});});
   app.post("/api/radar/settings/reset",alerts.auth,(_q,res)=>{db.settings={...DEF};save();res.json({ok:true,settings:db.settings});});
   app.delete("/api/radar/log",alerts.auth,(_q,res)=>{db.events=[];view={items:[],at:Date.now()};save();res.json({ok:true});});

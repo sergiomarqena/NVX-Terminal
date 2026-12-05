@@ -78,3 +78,10 @@ Install: Android/desktop Chrome show an **Install** button; on iPhone use Share 
 - **BTC guard**: if BTC falls by the chosen % within about an hour, BEST BUY / 2nd Leg are shown as WATCH and no Telegram is sent (45 min cool-off).
 - **Early Pump Radar** (`radar.js`, `/api/radar`): samples price and 24h volume of every coin about every 30 s and flags a quiet coin that rises ≥ 2 % in 10 min while volume per minute is ≥ 3× its normal rate. Needs about 20 minutes of history after a restart. Hits are stored in `radar.json` with the result 15 min / 1 h / 4 h later.
 All of these are decision aids, not financial advice.
+
+## Voice, mood colour, GL theme, HD view
+- **Voice** (toolbar button): says the coin name when a coin is listed or delisted, and when BEST BUY / 2nd Leg / an Early Pump hit appears. Browser speech, needs one tap on the page first.
+- **Good coin**: golden light in the animations + a chime. **Mood colour**: animations turn red when the market is bearish (average 1h/4h RSI low, or BTC guard on), green when bullish, teal when neutral.
+- **GL theme** (theme button cycles Night, Day, GL): pure black, the animation runs behind the whole site, panels are clear frosted glass.
+- **HD** (button next to Export SVG): full-screen vortex of all coins (centre = oversold, rim = overbought, size = volume). Hover for the coin card, click to open the chart.
+- **Early Pump Radar settings** live in the radar panel: skip big coins (BTC, ETH, TRX, DOGE, PEPE ... and stablecoins), your own skip list, and a Telegram messages-per-hour cap.

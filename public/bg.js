@@ -1,13 +1,13 @@
 /* NORDVEX scatter background — procedural "tunnel fly-through".
    Teal rays burst out of a dark central void, partial ring arcs expand outward and fade,
    and small dots / tumbling diamonds drift toward the viewer. Pure canvas, no assets. */
-(()=>{
-const canvas=document.getElementById("bg-fx");
-if(!canvas)return;
+window.NvxTunnel={make};
+function make(canvas,opt={}){
 const ctx=canvas.getContext("2d");
-if(!ctx)return;
+if(!ctx)return null;
+const glass=!!opt.page,clear=!!opt.clear;
 
-const TEAL=[38,226,190];                       // ray / ring colour
+let TEAL=[38,226,190];                        // ray / ring colour (follows the market mood, see fx.js)
 let boost=1;                                    // GL theme draws everything brighter
 const rgba=(a,c=TEAL)=>"rgba("+c[0]+","+c[1]+","+c[2]+","+Math.min(1,a*boost).toFixed(3)+")";
 const rand=(a,b)=>a+Math.random()*(b-a);
@@ -57,10 +57,10 @@ const fade=(z)=>Math.min(1,(Z_FAR*1.05-z)*7)*Math.min(1,(z-Z_NEAR)*9); // fade i
 /* ---- drawing ----------------------------------------------------------------------------- */
 function draw(){
   ctx.clearRect(0,0,W,H);
-  const glass=document.documentElement.getAttribute("data-theme")==="glass";boost=glass?1.7:1;
-  // base field: near-black with the faint violet cast of the source footage (GL: deep blue glass)
-  if(glass){const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,"#0a1a38");g.addColorStop(1,"#060d1d");ctx.fillStyle=g;}else ctx.fillStyle="#09080c";
-  ctx.fillRect(0,0,W,H);
+  const fx=window.NvxFx;if(fx)TEAL=fx.rgb();
+  boost=(glass?1.5:1)*(fx?fx.boost():1);
+  // base field: near-black with the faint violet cast of the source footage (GL page background: pure black)
+  if(!clear){ctx.fillStyle=glass?"#000":"#09080c";ctx.fillRect(0,0,W,H);}
   const maxR=Math.hypot(W,H)*0.55;
 
   ctx.lineCap="round";
@@ -98,13 +98,13 @@ function draw(){
     const R=rad(d.z);if(R>maxR*1.05||R<maxR*0.12)continue;
     const a=fade(d.z),s=d.s*(0.5+Math.min(1.4,R/maxR*1.5)),x=cx+Math.cos(d.a)*R,y=cy+Math.sin(d.a)*R;
     ctx.save();ctx.translate(x,y);ctx.rotate(d.rot);ctx.scale(1,d.tilt*Math.abs(Math.cos(d.rot*0.7))*0.6+0.4);
-    ctx.shadowColor=rgba(0.9,[60,240,205]);ctx.shadowBlur=d.blur?10:6;
-    ctx.fillStyle=rgba(Math.min(1,a*(d.blur?0.55:1.05)),[70,240,205]);const k=d.blur?s*1.7:s;ctx.fillRect(-k/2,-k/2,k,k);
+    ctx.shadowColor=rgba(0.9,TEAL.map(v=>Math.min(255,v+20)));ctx.shadowBlur=d.blur?10:6;
+    ctx.fillStyle=rgba(Math.min(1,a*(d.blur?0.55:1.05)),TEAL.map(v=>Math.min(255,v+30)));const k=d.blur?s*1.7:s;ctx.fillRect(-k/2,-k/2,k,k);
     ctx.restore();
   }
   // dark central void, as in the reference
   const v=ctx.createRadialGradient(cx,cy,0,cx,cy,maxR*0.2);
-  {const vc=glass?"6,12,28":"5,4,7";v.addColorStop(0,"rgba("+vc+","+(glass?.85:1)+")");v.addColorStop(0.6,"rgba("+vc+","+(glass?.7:.92)+")");v.addColorStop(1,"rgba("+vc+",0)");}
+  {const vc=glass?"0,0,0":"5,4,7";v.addColorStop(0,"rgba("+vc+","+(glass?.7:1)+")");v.addColorStop(0.6,"rgba("+vc+","+(glass?.55:.92)+")");v.addColorStop(1,"rgba("+vc+",0)");}
   ctx.fillStyle=v;ctx.fillRect(0,0,W,H);
 }
 
@@ -128,5 +128,26 @@ resize();
 for(let i=0;i<90;i++)step(1/30);   // pre-roll so the first frame is already populated
 draw();
 if(reduce.matches)draw();else start();
-window.__nvxBg={start,stop,draw};
-})();
+return{start,stop,draw,resize,canvas};
+}
+
+/* the scatter's own background */
+const plotCanvas=document.getElementById("bg-fx");
+const plotFx=plotCanvas?make(plotCanvas):null;
+window.__nvxBg=plotFx||{start(){},stop(){},draw(){}};
+
+/* GL theme: the same animation as a full-page background behind every panel; the scatter's own copy rests meanwhile */
+let pageFx=null;
+function syncPage(){
+  const gl=document.documentElement.getAttribute("data-theme")==="glass";
+  let cv=document.getElementById("gl-bg");
+  if(gl){
+    if(!cv){cv=document.createElement("canvas");cv.id="gl-bg";cv.setAttribute("aria-hidden","true");document.body.insertBefore(cv,document.body.firstChild);}
+    if(!pageFx)pageFx=make(cv,{page:true});else{pageFx.resize();pageFx.start();}
+    if(plotFx)plotFx.stop();
+  }else{
+    if(pageFx)pageFx.stop();
+    if(plotFx)plotFx.start();
+  }
+}
+window.addEventListener("nvx-theme",syncPage);syncPage();

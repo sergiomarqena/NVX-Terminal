@@ -157,6 +157,7 @@ html[data-theme="light"] .gz-guard{background:rgba(246,235,238,0.902);color:#e90
 html[data-theme="light"] .gz-guard b{color:#350f16}
 html[data-theme="light"] .gz-sub{color:#007eae}
 html[data-theme="light"] .gz-radar .gz-rd-warm{color:#515b6c}
+html[data-theme="light"] .gz-rd-set textarea{background:#fdfdfe;border:1px solid #d1d7de;color:#0e141e}
 
 /* ---- hand-written Day rules ---- */
 html[data-theme="light"]{color-scheme:light;--bg:#eef2f7;--panel:#ffffff;--panel2:#f4f7fb;--line:#d6dde8;--muted:#5b6a7f;--text:#101826;--blue:#2868f5}
