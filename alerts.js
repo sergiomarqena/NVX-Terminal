@@ -19,8 +19,8 @@ export function createAlerts(ctx){
   const durable=!!(process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH);
   const SITE=(process.env.PUBLIC_URL||(process.env.RAILWAY_PUBLIC_DOMAIN?"https://"+process.env.RAILWAY_PUBLIC_DOMAIN:"")).replace(/\/$/,"");
   const TG_API=(process.env.TELEGRAM_API_URL||"https://api.telegram.org").replace(/\/$/,"");
-  let db={rules:[],subs:[],log:[],golden:[],vapid:null,settings:{futuresOnly:false,goldenExpireH:0}};
-  try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={...db,...d,rules:d.rules||[],subs:d.subs||[],log:d.log||[],golden:Array.isArray(d.golden)?d.golden:[],settings:{futuresOnly:false,goldenExpireH:0,...(d.settings||{})}};}catch{}
+  let db={rules:[],subs:[],log:[],golden:[],hits:{},vapid:null,settings:{futuresOnly:false,goldenExpireH:0}};
+  try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={...db,...d,rules:d.rules||[],subs:d.subs||[],log:d.log||[],golden:Array.isArray(d.golden)?d.golden:[],hits:d.hits&&typeof d.hits==='object'?d.hits:{},settings:{futuresOnly:false,goldenExpireH:0,...(d.settings||{})}};}catch{}
   /* the per-alert "futures only" checkbox is gone: one global switch (the toolbar button) covers every alert */
   if(db.rules.some(r=>r.futuresOnly))db.settings.futuresOnly=true;db.rules.forEach(r=>{delete r.futuresOnly;});
   let saveT=null;
@@ -116,6 +116,24 @@ export function createAlerts(ctx){
     }
   }
 
+  /* ---- alert hit history per coin (time + price of every alert that fired), used by the chart to draw a green circle on each alert candle
+     and a horizontal line from the first alert to the right. Kept 14 days, at most 60 hits per coin. Coins already on the Golden Watchlist
+     before this existed are seeded from it (first alert and latest alert). ---- */
+  const HIT_KEEP=14*86400000,HIT_PER=60,HIT_COINS=500;
+  function recordHit(it,r,at){
+    if(!(it.price>0))return;
+    const a=db.hits[it.symbol]||(db.hits[it.symbol]=[]);
+    a.push({t:at,p:it.price,tf:r.tf||"",rule:r.name||""});
+    if(a.length>HIT_PER)a.splice(0,a.length-HIT_PER);
+  }
+  function pruneHits(){
+    const cut=Date.now()-HIT_KEEP;
+    for(const k of Object.keys(db.hits)){const a=db.hits[k].filter(h=>h.t>=cut);if(a.length)db.hits[k]=a;else delete db.hits[k];}
+    const keys=Object.keys(db.hits);
+    if(keys.length>HIT_COINS){keys.sort((x,y)=>db.hits[x].at(-1).t-db.hits[y].at(-1).t);for(const k of keys.slice(0,keys.length-HIT_COINS))delete db.hits[k];}
+  }
+  for(const g of db.golden){if(db.hits[g.symbol]||!(g.price>0))continue;const a=[{t:g.addedAt,p:g.price,tf:g.tf||"",rule:g.rule||""}];if((g.count||1)>1&&g.lastAt>g.addedAt&&g.lastPrice>0)a.push({t:g.lastAt,p:g.lastPrice,tf:g.lastTf||"",rule:g.lastRule||""});db.hits[g.symbol]=a;}
+  setInterval(()=>{try{pruneHits();}catch{}},3600000).unref?.();
   /* ---- Golden Watchlist: every coin an alert fires on is added the moment the alert fires (kept on the server, so it fills while you are away) ---- */
   const GOLD_MAX=300;let goldDirtyAt=0,goldSavedAt=0;
   const goldPublic=()=>({list:db.golden,expireH:db.settings.goldenExpireH||0,now:Date.now()});
@@ -163,6 +181,7 @@ export function createAlerts(ctx){
     const items=hits.map(h=>({symbol:h.c.symbol,base:h.c.base,price:h.c.price,change24h:h.c.change24h,rsi:h.v,prev:h.p,dir:h.dir,tf:r.tf,level:r.level,volRatio:h.vol?+h.vol.ratio.toFixed(2):null,also:(h.also||[]).map(a=>({tf:a.tf,op:a.op,level:a.level,v:a.v}))}));
     for(const it of items.slice(0,40)){db.log.unshift({at:Date.now(),rule:r.name,...it});}
     db.log.length=Math.min(db.log.length,80);save();
+    {const at=Date.now();for(const it of items)recordHit(it,r,at);}
     if(r.golden!==false)addGolden(r,items);
     broadcast("alert",{rule:r.name,tf:r.tf,items:items.slice(0,10),total:items.length});
     const digest=items.length>3,texts=digest?[digestText(r,items)]:items.map(it=>oneText(r,it)),pushes=digest?[digestPush(r,items)]:items.map(it=>onePush(r,it));
@@ -204,6 +223,8 @@ export function createAlerts(ctx){
   app.delete("/api/golden/:symbol",auth,(req,res)=>{const sym=String(req.params.symbol||"").toUpperCase();db.golden=db.golden.filter(g=>g.symbol!==sym);save();broadcast("golden",goldPublic());res.json({ok:true,...goldPublic()});});
   app.delete("/api/golden",auth,(_q,res)=>{db.golden=[];save();broadcast("golden",goldPublic());res.json({ok:true,...goldPublic()});});
   app.get("/api/alerts",auth,(_q,res)=>res.json(status()));
+  /* public, read-only: the time and price of every alert that fired on one coin (the chart draws them) */
+  app.get("/api/alerts/hits",(req,res)=>{const s=String(req.query.symbol||"").toUpperCase();if(!/^[A-Z0-9]{4,24}$/.test(s))return res.status(400).json({error:"Invalid symbol."});res.json({symbol:s,hits:(db.hits[s]||[]).map(h=>({t:h.t,p:h.p,tf:h.tf}))});});
   app.post("/api/alerts/rules",auth,(req,res)=>{try{if(db.rules.length>=30)throw Error("Maximum 30 alerts — delete one first.");const r=clean(req.body);db.rules.push(r);save();res.json({ok:true,rule:r,...status()});}catch(e){res.status(400).json({error:e.message});}});
   app.put("/api/alerts/rules/:id",auth,(req,res)=>{try{const i=db.rules.findIndex(r=>r.id===req.params.id);if(i<0)return res.status(404).json({error:"Alert not found."});const old=db.rules[i],b=req.body||{};
     /* a bare {enabled} body just toggles; anything else replaces the rule */

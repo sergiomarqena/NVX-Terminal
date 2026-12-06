@@ -25,7 +25,30 @@ const baseOpts=(h)=>({autoSize:true,layout:{background:{type:"solid",color:pal()
 
 function retheme(){const p=pal();for(const c of[priceChart,rsiChart]){try{c&&c.applyOptions({layout:{background:{type:"solid",color:p.bg},textColor:p.text},grid:{vertLines:{color:p.grid},horzLines:{color:p.grid}},rightPriceScale:{borderColor:p.border},timeScale:{borderColor:p.border}});}catch{}}try{rSeries&&rSeries.applyOptions({color:p.rsi});mSeries&&mSeries.applyOptions({color:p.ma});}catch{}}
 window.NvxChartTheme=retheme;
-function destroy(){clearInterval(timer);timer=null;token++;for(const c of[priceChart,rsiChart]){try{c&&c.remove();}catch{}}priceChart=rsiChart=cSeries=vSeries=mSeries=rSeries=null;lastTime=0;cache=[];}
+/* alert marks: a green circle on every candle an alert fired on, and a horizontal line at the FIRST alert's price running to the right */
+let hits=[],hitsSym="",hitsAt=0,hLine=null;
+async function loadHits(force){
+  if(!force&&symbol===hitsSym&&Date.now()-hitsAt<20000)return;
+  const sym=symbol;hitsAt=Date.now();
+  try{const r=await fetch("/api/alerts/hits?symbol="+encodeURIComponent(sym),{cache:"no-store"});if(!r.ok)return;const d=await r.json();if(sym!==symbol)return;hits=d.hits||[];hitsSym=sym;drawHits();}catch{}
+}
+function drawHits(){
+  if(!cSeries||!cache.length)return;
+  const t0=cache[0].time,tN=cache.at(-1).time,GREEN="#19d68f";
+  const hs=(hits||[]).filter(h=>h.p>0).sort((a,b)=>a.t-b.t);
+  /* the candle a moment falls in = the last candle that opened at or before it (works for any interval) */
+  const candleOf=ms=>{const s=ms/1000;if(s<t0||s>tN+(cache.length>1?cache[1].time-cache[0].time:3600))return null;let lo=0,hi=cache.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(cache[m].time<=s)lo=m;else hi=m-1;}return cache[lo].time;};
+  try{
+    if(!hs.length){cSeries.setMarkers([]);if(hLine)hLine.setData([]);return;}
+    const seen=new Set(),mk=[];
+    for(const h of hs){const s=candleOf(h.t);if(s==null||seen.has(s))continue;seen.add(s);mk.push({time:s,position:"inBar",shape:"circle",color:GREEN,size:2});}
+    cSeries.setMarkers(mk);
+    if(!hLine)hLine=priceChart.addLineSeries({color:GREEN,lineWidth:2,priceLineVisible:false,lastValueVisible:true,crosshairMarkerVisible:false,title:"alert"});
+    const p0=hs[0].p,from=candleOf(hs[0].t)??t0;
+    hLine.setData(from<tN?[{time:from,value:p0},{time:tN,value:p0}]:[{time:tN,value:p0}]);
+  }catch{}
+}
+function destroy(){clearInterval(timer);timer=null;token++;for(const c of[priceChart,rsiChart]){try{c&&c.remove();}catch{}}priceChart=rsiChart=cSeries=vSeries=mSeries=rSeries=null;lastTime=0;cache=[];hLine=null;hits=[];hitsSym="";}
 function build(box){
   box.innerHTML='<div class="chart-bar"><b id="chart-title"></b><span class="vma"><i></i><label>Vol MA <input id="vma-len" type="number" inputmode="numeric" min="2" max="200" value="'+volLen+'"></label><span id="vma-val"></span></span><span class="ivs">'+IVS.map(v=>'<button class="iv" data-iv="'+v+'">'+v+"</button>").join("")+'</span></div><div class="chart-wrap"><div id="chart-price"></div><div id="chart-rsi"></div><div class="chart-msg" id="chart-msg">Loading chart…</div></div>';
   const pe=box.querySelector("#chart-price"),re=box.querySelector("#chart-rsi"),L=window.LightweightCharts;
@@ -56,7 +79,7 @@ async function load(full){
     const rs=rsiData(cs),ma=smaData(cs,volLen);cache=cs;
     if(full||!lastTime){const pr=precisionFor(cs.at(-1).close);cSeries.applyOptions({priceFormat:{type:"price",precision:pr,minMove:1/10**pr}});cSeries.setData(cs);vSeries.setData(cs.map(vol));mSeries.setData(ma);rSeries.setData(rs);priceChart.timeScale().fitContent();rsiChart.timeScale().fitContent();priceChart.timeScale().scrollToPosition(4,false);}
     else cs.forEach((c,i)=>{if(c.time>=lastTime){cSeries.update(c);vSeries.update(vol(c));mSeries.update(ma[i]);rSeries.update(rs[i]);}});
-    lastTime=cs.at(-1).time;msg("");legend();
+    lastTime=cs.at(-1).time;msg("");legend();loadHits(full);drawHits();
   }catch(e){if(my===token)msg(e.message);}
 }
 
