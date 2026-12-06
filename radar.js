@@ -6,10 +6,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const MIN=60000,H=3600000,KEEP=400,SAMPLE_MS=28000,MAXS=140,WARM_MIN=20;
+const MIN=60000,H=3600000,KEEP=400,SAMPLE_MS=14000,MAXS=310,WARM_MIN=15;
 /* "big coins" preset the radar can skip: majors, large caps, memes everyone knows, stablecoins and wrapped assets */
-const BIG="BTC ETH BNB SOL XRP ADA DOGE TRX TON AVAX LINK DOT POL MATIC LTC BCH SHIB PEPE XLM ATOM UNI NEAR ETC FIL APT ARB OP HBAR ICP INJ SUI AAVE ALGO VET XMR CRO TAO RENDER RNDR FET WIF BONK FLOKI TIA SEI IMX GRT MKR LDO STX THETA FTM S RUNE EGLD XTZ EOS KAS TRUMP WLD JUP ENA PENDLE ONDO PYTH JTO STRK XAUT PAXG USDC USDT FDUSD TUSD DAI USDE USD1 USDD WBTC WETH STETH WSTETH CBBTC".split(" ");
-const DEF={enabled:true,telegram:false,movePct:2,volMult:3,minQuoteVolume:300000,maxHourPct:15,cooldownH:6,excludeBig:true,excludeList:[],maxPerHour:6};
+export const BIG="BTC ETH BNB SOL XRP ADA DOGE TRX TON AVAX LINK DOT POL MATIC LTC BCH SHIB PEPE XLM ATOM UNI NEAR ETC FIL APT ARB OP HBAR ICP INJ SUI AAVE ALGO VET XMR CRO TAO RENDER RNDR FET WIF BONK FLOKI TIA SEI IMX GRT MKR LDO STX THETA FTM S RUNE EGLD XTZ EOS KAS TRUMP WLD JUP ENA PENDLE ONDO PYTH JTO STRK XAUT PAXG USDC USDT FDUSD TUSD DAI USDE USD1 USDD WBTC WETH STETH WSTETH CBBTC".split(" ");
+const DEF={enabled:true,telegram:false,movePct:2,volMult:3,minQuoteVolume:300000,maxHourPct:15,cooldownH:6,excludeBig:true,maxMcap:1500000000,excludeList:[],maxPerHour:6};
 const clamp=(v,a,b,d)=>{v=Number(v);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d;};
 const r1=x=>x==null||!Number.isFinite(x)?null:Math.round(x*10)/10;
 const r2=x=>x==null||!Number.isFinite(x)?null:Math.round(x*100)/100;
@@ -20,9 +20,21 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
   let db={settings:{...DEF},events:[]};
   try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={settings:{...DEF,...(d.settings||{})},events:Array.isArray(d.events)?d.events:[]};}catch{}
   const hist=new Map();                                  // symbol -> {t:[],p:[],q:[]}
+  /* the sampling history is saved every few minutes (and on shutdown), so a redeploy does not cost 15 minutes of warm-up */
+  const HFILE=path.join(DIR,"radar-hist.json");
+  try{const d=JSON.parse(fs.readFileSync(HFILE,"utf8"));if(d&&Date.now()-d.savedAt<12*MIN)for(const[k,v]of Object.entries(d.h||{}))if(v&&v.t&&v.t.length&&v.t.length===v.p.length&&v.t.length===v.q.length&&v.t[v.t.length-1]>Date.now()-12*MIN)hist.set(k,v);}catch{}
+  function flushHist(sync){
+    try{const h={},s=db.settings,map=coins();
+      for(const[k,v]of hist){const c=map.get(k);if(!c||(c.quoteVolume||0)<s.minQuoteVolume||v.t.length<4)continue;const t=[],p=[],q=[];for(let i=v.t.length%2?0:1;i<v.t.length;i+=2){t.push(v.t[i]);p.push(v.p[i]);q.push(Math.round(v.q[i]));}h[k]={t,p,q};}
+      fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(HFILE+".tmp",JSON.stringify({savedAt:Date.now(),h}));fs.renameSync(HFILE+".tmp",HFILE);}catch(e){if(!sync)logErr(e);}
+  }
+  setInterval(()=>flushHist(false),4*MIN).unref?.();
+  for(const sig of["SIGTERM","SIGINT"])process.once(sig,()=>{flushHist(true);process.exit(0);});
   let saveT=null,view={items:[],at:0},firstAt=0,sent=[];
   const bigSet=new Set(BIG);
-  const skipped=(c,s)=>{const b=String(c.base||"").toUpperCase();return (s.excludeBig&&bigSet.has(b))||(s.excludeList||[]).includes(b);};
+  /* "big coin" = market cap above the limit (circulating supply x live price). Coins whose market cap is unknown fall back to the fixed big-coin list. */
+  const isBig=(c,s=db.settings)=>{const b=String(c.base||"").toUpperCase();return c.mcap>0?c.mcap>s.maxMcap:bigSet.has(b);};
+  const skipped=(c,s)=>{const b=String(c.base||"").toUpperCase();return (s.excludeBig&&isBig(c,s))||(s.excludeList||[]).includes(b);};
   const S=()=>db.settings;
   const save=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(FILE+".tmp",JSON.stringify(db));fs.renameSync(FILE+".tmp",FILE);}catch(e){logErr(e);}},500);};
 
@@ -37,10 +49,10 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
     /* the quiet stretch before the move (35 -> 10 min ago, or as far back as we have) */
     let hi=0,lo=Infinity;for(let i=0;i<n;i++){const a=now-h.t[i];if(a>=10*MIN&&a<=35*MIN){hi=Math.max(hi,h.p[i]);lo=Math.min(lo,h.p[i]);}}
     if(!(hi>0)||(hi/lo-1)*100>5)return null;
-    const p60=h.p[0],hour=(p/p60-1)*100;if(hour>s.maxHourPct)return null;
+    const p60=(now-h.t[0]>62*MIN?at(h,"p",60*MIN,now):null)??h.p[0],hour=(p/p60-1)*100;if(hour>s.maxHourPct)return null;
     /* volume per minute: last 5 min against the stretch before it */
-    const q=c.quoteVolume||0,q5=at(h,"q",5*MIN,now),q35=h.q[0];if(!(q5>=0))return null;
-    const baseMin=(now-h.t[0]-5*MIN)/MIN;if(baseMin<10)return null;
+    const q=c.quoteVolume||0,q5=at(h,"q",5*MIN,now),long=now-h.t[0]>37*MIN,q35=(long?at(h,"q",35*MIN,now):null)??h.q[0];if(!(q5>=0))return null;
+    const baseMin=((long?35*MIN:now-h.t[0])-5*MIN)/MIN;if(baseMin<10)return null;
     const recent=Math.max(0,(q-q5)/5),base=Math.max(0,(q5-q35)/baseMin,q/1440*.3);if(!(base>0))return null;
     const surge=recent/base;if(surge<s.volMult)return null;
     const r15=calc(c,"15m");if(r15!=null&&r15>78)return null;
@@ -105,11 +117,12 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
     s.minQuoteVolume=clamp(b.minQuoteVolume??s.minQuoteVolume,0,5e7,DEF.minQuoteVolume);s.maxHourPct=clamp(b.maxHourPct??s.maxHourPct,3,100,DEF.maxHourPct);
     s.cooldownH=clamp(b.cooldownH??s.cooldownH,.5,48,DEF.cooldownH);
     if("excludeBig" in b)s.excludeBig=!!b.excludeBig;
+    s.maxMcap=clamp(b.maxMcap??s.maxMcap,1e7,1e12,DEF.maxMcap);
     if("excludeList" in b){const raw=Array.isArray(b.excludeList)?b.excludeList:String(b.excludeList||"").split(/[\s,;]+/);s.excludeList=[...new Set(raw.map(x=>String(x).toUpperCase().replace(/USDT$/,"").replace(/[^A-Z0-9]/g,"")).filter(Boolean))].slice(0,200);}
     s.maxPerHour=Math.round(clamp(b.maxPerHour??s.maxPerHour,0,60,DEF.maxPerHour));
     save();res.json({ok:true,settings:s});});
   app.post("/api/radar/settings/reset",alerts.auth,(_q,res)=>{db.settings={...DEF};save();res.json({ok:true,settings:db.settings});});
   app.delete("/api/radar/log",alerts.auth,(_q,res)=>{db.events=[];view={items:[],at:Date.now()};save();res.json({ok:true});});
 
-  return{evaluate,settings:S};
+  return{evaluate,settings:S,isBig,symbols:()=>view.items.slice(0,20).map(e=>e.symbol)};
 }

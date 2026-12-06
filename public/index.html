@@ -31,12 +31,12 @@
 <label>Still pumping if above alert price by ≥ (%)<input type="number" id="gz-ext" min="1" max="60" step="1"><small>Shows EXTENDED, wait (default 8)</small></label>
 <label>Pullback zone starts at (% of pump given back)<input type="number" id="gz-zf" min="10" max="70" step="1"><small>Default 30</small></label>
 <label>Pullback zone ends at (%)<input type="number" id="gz-zt" min="20" max="90" step="1"><small>Default 62. Deeper than this the pump is probably over</small></label>
-<label>AVOID when below alert price by (%)<input type="number" id="gz-av" min="1" max="25" step="0.5"><small>Default 3</small></label>
+<label>Call it a DIP when price is below the alert price by (%)<input type="number" id="gz-av" min="1" max="25" step="0.5"><small>Default 3. A dip waits for recovery; AVOID is only for a broken structure</small></label>
 <label>Stop-loss buffer below the zone (%)<input type="number" id="gz-sb" min="0.2" max="10" step="0.1"><small>Default 1.5</small></label>
 <label class="gz-sw"><input type="checkbox" id="gz-legon"><span><b>🚀 2nd Leg detection</b><small>Flags coins that pumped, paused ~8 h and are breaking above the pause high (RSI rising). Telegram uses the switch above</small></span></label>
 <label>2nd Leg: ignore if already above the pause high by more than (%)<input type="number" id="gz-legch" min="1" max="15" step="0.5"><small>Stops it from chasing (default 4)</small></label>
-<label class="gz-sw"><input type="checkbox" id="gz-btcon"><span><b>BTC guard</b><small>When BTC is dumping, BEST BUY / 2nd Leg are held back (shown as WATCH) and no Telegram is sent</small></span></label>
-<label>BTC guard triggers when BTC falls by (% in about 1 h)<input type="number" id="gz-btcpct" min="0.3" max="10" step="0.1"><small>Default 1.5. Stays on for 45 min after the last drop</small></label>
+<label class="gz-sw"><input type="checkbox" id="gz-btcon"><span><b>BTC dump warning</b><small>Shows a red warning banner when BTC is dumping. It never blocks or changes any signal or Telegram message</small></span></label>
+<label>Warn when BTC falls by (% in about 1 h)<input type="number" id="gz-btcpct" min="0.3" max="10" step="0.1"><small>Default 1.5. Stays on for 45 min after the last drop</small></label>
 
 </div><div class="gz-actions"><button id="gz-save" class="btn primary" type="button">Save settings</button><button id="gz-defaults" class="btn" type="button">Reset to defaults</button><span id="gz-msg" class="muted"></span></div></section>
 <section class="panel gz-radar"><div class="panel-heading"><div><h2>🛰 Early Pump Radar</h2><span class="muted" id="gz-rd-sub">Coins that just started moving with a volume jump · any coin, not only your alerts</span></div><div class="gz-rd-tools"><button class="btn" id="gz-rd-cfg" type="button">⚙ Settings</button><button class="btn" id="gz-rd-clear" type="button">Clear</button></div></div>
@@ -44,7 +44,8 @@
 <label class="gz-sw"><input type="checkbox" id="gz-rd-on"><span><b>Radar on</b><small>Scans every coin for the start of a pump (fast move + volume jump after a quiet stretch)</small></span></label>
 <label class="gz-sw"><input type="checkbox" id="gz-rd-tg"><span><b>Telegram message for each radar hit</b><small>Off by default. One message per coin, then a cool-down</small></span></label>
 <label>Max Telegram messages per hour (0 = no limit)<input type="number" id="gz-rd-max" min="0" max="60" step="1"><small>Default 6. Extra hits still show here, just without a message</small></label>
-<label class="gz-sw"><input type="checkbox" id="gz-rd-big"><span><b>Skip big coins</b><small id="gz-rd-biglist">BTC, ETH, TRX, DOGE, PEPE and other major / large-cap coins, stablecoins</small></span></label>
+<label class="gz-sw"><input type="checkbox" id="gz-rd-big"><span><b>Skip big coins (by market cap)</b><small id="gz-rd-biglist">BTC, ETH, TRX, DOGE, PEPE and other large-cap coins</small></span></label>
+<label>Skip coins with market cap above ($ millions)<input type="number" id="gz-rd-mcap" min="10" max="1000000" step="50"><small>Default 1,500 (= $1.5B). Lower = skips more coins, e.g. 500 also skips mid caps. Market cap = circulating supply x live price</small></label>
 <label class="gz-wide">Also skip these coins (separate with spaces or commas)<textarea id="gz-rd-excl" rows="2" placeholder="e.g. HYPE PUMP FARTCOIN"></textarea><small>Names only, no USDT</small></label>
 <label>Price rise within 10 min of at least (%)<input type="number" id="gz-rd-move" min="0.5" max="20" step="0.5"><small>Default 2. Lower = earlier but more false alarms</small></label>
 <label>Volume per minute vs normal, at least (×)<input type="number" id="gz-rd-vol" min="1.5" max="30" step="0.5"><small>Default 3</small></label>
@@ -53,6 +54,21 @@
 <label>Cool-down per coin (hours)<input type="number" id="gz-rd-cd" min="0.5" max="48" step="0.5"><small>Default 6</small></label>
 <div class="gz-actions"><button class="btn primary" id="gz-rd-save" type="button">Save radar settings</button><button class="btn" id="gz-rd-defaults" type="button">Defaults</button><span class="muted" id="gz-rd-msg"></span></div>
 </div><div class="gz-body" id="gz-rd-body"></div><div id="gz-rd-stats"></div></section>
+<section class="panel gz-lab"><div class="panel-heading"><div><h2>🧪 Pump Lab</h2><span class="muted" id="gz-lab-sub">Learns from public MEXC candles what coins looked like before they pumped · no API key</span></div><div class="gz-rd-tools"><button class="btn" id="gz-lab-cfg" type="button">⚙ Settings</button><button class="btn primary" id="gz-lab-run" type="button">Run backfill</button></div></div>
+<div class="gz-lab-prog" id="gz-lab-prog" hidden><div class="gz-bar"><i id="gz-lab-bar" style="width:0%"></i></div><small id="gz-lab-ptxt"></small></div>
+<div class="gz-form gz-rd-set" id="gz-lab-set" hidden>
+<label class="gz-sw"><input type="checkbox" id="gz-lab-on"><span><b>Pump Lab on</b><small>Re-learns automatically (see "Re-learn every")</small></span></label>
+<label class="gz-sw"><input type="checkbox" id="gz-lab-big"><span><b>Skip big coins while learning</b><small>Uses the same market-cap limit as the radar</small></span></label>
+<label>A pump is a rise of at least (%)<input type="number" id="gz-lab-pump" min="5" max="100" step="1"><small>Default 15</small></label>
+<label>Within (hours)<input type="number" id="gz-lab-win" min="1" max="8" step="1"><small>Default 4</small></label>
+<label>"Big pump" from (%)<input type="number" id="gz-lab-bigp" min="10" max="300" step="5"><small>Default 30</small></label>
+<label>Learn from coins with 24h volume above ($)<input type="number" id="gz-lab-minv" min="10000" max="50000000" step="10000"><small>Default 150,000</small></label>
+<label>Max coins to study<input type="number" id="gz-lab-max" min="30" max="600" step="10"><small>Default 260 (more = slower)</small></label>
+<label>History pages per coin (1 page = about 10 days)<input type="number" id="gz-lab-pages" min="1" max="4" step="1"><small>Default 2</small></label>
+<label>Re-learn every (hours)<input type="number" id="gz-lab-ref" min="1" max="48" step="1"><small>Default 6</small></label>
+<div class="gz-actions"><button class="btn primary" id="gz-lab-save" type="button">Save Pump Lab settings</button><button class="btn" id="gz-lab-reset" type="button">Forget learned data</button><span class="muted" id="gz-lab-msg"></span></div>
+</div>
+<div class="gz-body" id="gz-lab-body"></div></section>
 <section class="panel"><div class="panel-heading"><div><h2>Your alert coins</h2><span class="muted" id="gz-count">Best buy first · tap a coin for its chart</span></div></div><div class="gz-body" id="gz-body"></div></section>
 <section class="panel"><div class="panel-heading"><div><h2>How did past alerts do?</h2><span class="muted">Price 1h / 4h / 24h after each alert, and after a coin reached the buy zone · win = price higher than at that moment</span></div><div class="g-tools"><button id="gz-reset" class="btn" type="button">Reset stats</button></div></div><div id="gz-stats" class="gz-stats"></div></section>
 </div></main>
@@ -61,7 +77,8 @@
 <aside id="alert-modal" class="modal"><div class="modal-card al-card-wrap"><div class="drawer-head"><div><b>Alert center</b><small>Custom RSI + volume alerts · Telegram and phone notifications</small></div><button id="close-alerts" class="icon-btn">×</button></div><div class="modal-content" id="al-root"></div></div></aside>
 <footer><span> NORDVEX SCREENER · Market data: MEXC Spot + Futures open interest · read-only · Candlesticks by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a> © TradingView, Inc.</span><span id="updated">Waiting for update</span></footer>
 </div><div id="hover-card" class="hover-card" hidden></div><div id="toasts" aria-live="polite"></div><div id="hd-view" class="hd" hidden aria-label="HD view"><canvas id="hd-bg" aria-hidden="true"></canvas><canvas id="hd-cv"></canvas>
-<div class="hd-top"><div class="hd-brand"><b>NORDVEX</b><span>HD · MARKET VORTEX</span></div><div class="hd-mood" id="hd-mood"></div><div class="hd-ctl"><span id="hd-clock"></span><span class="hd-tfs" id="hd-tfs"></span><button class="btn hd-x" id="hd-x" type="button">✕ Close</button></div></div>
+<div class="hd-top"><div class="hd-brand"><b>NORDVEX</b><span>HD · MARKET VORTEX</span></div><div class="hd-mood" id="hd-mood"></div><div class="hd-ctl"><span id="hd-clock"></span><span class="hd-tfs" id="hd-tfs"></span><button class="btn hd-x" id="hd-f" type="button">⚙ Filters</button><button class="btn hd-x" id="hd-x" type="button">✕ Close</button></div></div>
+<div class="hd-fp" id="hd-fp" hidden></div>
 <div class="hd-legend" id="hd-legend"></div><div class="hd-ticker" id="hd-ticker"></div><div class="hd-card" id="hd-card" hidden></div></div>
 <script src="/vendor/lightweight-charts.standalone.production.js?v=__BUILD__"></script><script src="/app.js?v=__BUILD__"></script><script src="/chart.js?v=__BUILD__"></script><script src="/sound.js?v=__BUILD__"></script><script src="/fx.js?v=__BUILD__"></script>
 <script src="/bg.js?v=__BUILD__"></script><script src="/pwa.js?v=__BUILD__"></script><script src="/theme.js?v=__BUILD__"></script><script src="/timeline.js?v=__BUILD__"></script><script src="/golden.js?v=__BUILD__"></script><script src="/buyzone.js?v=__BUILD__"></script><script src="/hover.js?v=__BUILD__"></script>

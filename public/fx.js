@@ -7,18 +7,18 @@ const $=id=>document.getElementById(id);
 const lerp=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
 let mood="neutral",score=50,cur=NEUTRAL.slice(),flashUntil=0,flashLen=1,hold=0,btcDump=false;
 
-/* ---- mood: average RSI (1h and 4h) over every coin; a BTC dump forces red. Hysteresis keeps it from flickering. ---- */
+/* ---- mood: average RSI (1h and 4h) over every coin (BTC is only shown as a warning, it does not change the mood). Hysteresis keeps it from flickering. ---- */
 function readMood(){
   const list=typeof coins!=="undefined"?[...coins.values()]:[];
   let s=0,n=0;for(const c of list){const a=c.rsis&&c.rsis["1h"],b=c.rsis&&c.rsis["4h"];if(Number.isFinite(a)&&Number.isFinite(b)){s+=(a+b)/2;n++;}}
   if(n<30)return;
   score=s/n;
-  if(btcDump)mood="bearish";
-  else if(mood==="bearish")mood=score>47?"neutral":"bearish";
+  if(mood==="bearish")mood=score>47?"neutral":"bearish";
   else if(mood==="bullish")mood=score<51?"neutral":"bullish";
   else mood=score<43?"bearish":score>55?"bullish":"neutral";
 }
-async function readBtc(){try{const r=await fetch("/api/buyzone",{cache:"no-store"});if(r.ok){const d=await r.json();btcDump=!!(d.market&&d.market.on);}}catch{}}
+let btcInfo=null;
+async function readBtc(){try{const r=await fetch("/api/buyzone",{cache:"no-store"});if(r.ok){const d=await r.json();btcInfo=d.market||null;btcDump=!!(btcInfo&&btcInfo.on);}}catch{}}
 const target=()=>mood==="bearish"?BEAR:mood==="bullish"?BULL:NEUTRAL;
 
 /* ---- the colour every animation uses (eased towards the mood colour, pushed towards gold during a flash) ---- */
@@ -62,7 +62,7 @@ function good(kind,items){
   speak(w+". "+names(items));
 }
 
-window.NvxFx={rgb,boost,flash,good,speak,mood:()=>mood,score:()=>score,setHold:v=>{hold=Math.max(0,Math.min(1,v));},names,
+window.NvxFx={rgb,boost,flash,good,speak,btc:()=>btcInfo,mood:()=>mood,score:()=>score,setHold:v=>{hold=Math.max(0,Math.min(1,v));},names,
   voiceOn:()=>voiceOn,colors:{neutral:NEUTRAL,bull:BULL,bear:BEAR,gold:GOLD}};
 
 addEventListener("load",hook);setTimeout(hook,1500);setTimeout(hook,5000);

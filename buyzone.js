@@ -65,9 +65,16 @@ export function createBuyZone({app,coins,calc,rsi,alerts,broadcast,logErr}){
       const mv=it.legMv||0,st=it.legStop,lt1=Math.max(it.legT1||0,now);
       leg={zone:[it.legHi,it.legHi*(1+s.legChasePct/100)],stop:st,t1:lt1,t2:lt1+mv*.618,chase:(now/it.legHi-1)*100,pause:it.legPause||0,held:true};
     }
+    /* AVOID is only for a broken structure: it gave back most of the pump (> zone end + 13 %), fell under the pre-pump base, or both 1h and 4h momentum are dead.
+       A flush below the alert price with the structure intact is a DIP (recovery watch): it waits until price lifts off the flush low and 15m RSI turns up,
+       and only then goes through the normal BUY checks. */
+    const broken=retr>s.zoneTo+13||now<base*.995||(r1h!=null&&r1h<35&&r4h!=null&&r4h<45);
+    const dip=now<g.price*(1-s.avoidPct/100);
+    const recovered=dip&&r15!=null&&r15p!=null&&r15-r15p>=.5&&r15>=40&&now>=lo*1.01;
     let status;
-    if(leg&&!(now<g.price*(1-s.avoidPct/100)))status="LEG2";
-    else if(now<g.price*(1-s.avoidPct/100)||(r1h!=null&&r1h<40))status="AVOID";
+    if(leg&&!broken)status="LEG2";
+    else if(broken)status="AVOID";
+    else if(dip&&!recovered)status="DIP";
     else if((ext>=s.extendedPct&&retr<s.zoneFrom*.6)||(r15!=null&&r15>72)||range<=0)status="EXTENDED";
     else if(score>=s.threshold&&retr>=s.zoneFrom*.6&&retr<=s.zoneTo+13)status="BUY";
     else status=score>=40?"WATCH":"WAIT";
@@ -77,8 +84,8 @@ export function createBuyZone({app,coins,calc,rsi,alerts,broadcast,logErr}){
   }
   const out=(it,k,price,ref)=>{if(it[k]||!(ref>0))return;it[k]={p:price,pct:(price/ref-1)*100};};
 
-  /* BTC guard: when BTC is dumping, almost every coin follows it, so BEST BUY / 2nd Leg are held back (shown as WATCH) and no Telegram is sent.
-     It switches on when BTC is down by the chosen % within about an hour (or ~0.6x that within 15 min) and stays on for 45 min after the last trigger. */
+  /* BTC warning (information only, it never blocks or changes a signal): switches on when BTC is down by the chosen % within about an hour
+     (or ~0.6x that within 15 min) and stays on for 45 min after the last trigger. */
   let guardUntil=0,btcInfo=null;
   function btcCheck(map,now){
     const s=S(),b=map.get("BTCUSDT"),cl=b&&(b.frames["15m"]||{}).closes;
@@ -97,7 +104,6 @@ export function createBuyZone({app,coins,calc,rsi,alerts,broadcast,logErr}){
       if(!it){it=db.items[key]={key,symbol:g.symbol,base:null,addedAt:g.addedAt,rule:g.rule,tf:g.tf||"",entry:g.price};dirty=true;}
       it.gone=false;
       const m=metrics(g,c,it);
-      if(guard&&(m.status==="BUY"||m.status==="LEG2")){m.status="WATCH";m.guarded=true;}
       /* outcomes after the alert */
       const age=now-g.addedAt;
       for(const[k,ms]of[["o1h",H],["o4h",4*H],["o24h",24*H]])if(age>=ms&&!it[k]){out(it,k,m.now,g.price);dirty=true;}
@@ -107,22 +113,44 @@ export function createBuyZone({app,coins,calc,rsi,alerts,broadcast,logErr}){
         if(!it.zoneAt){it.zoneAt=now;it.zonePrice=m.now;it.zoneScore=m.score;dirty=true;notify(g,c,m,it);}
       }
       if(it.zoneAt){const za=now-it.zoneAt;for(const[k,ms]of[["z1h",H],["z4h",4*H]])if(za>=ms&&!it[k]){out(it,k,m.now,it.zonePrice);dirty=true;}}
+      if(it.zoneAt&&it.zonePrice>0){if(m.now>(it.zonePeak||0)){it.zonePeak=m.now;dirty=true;}if(follow(g,it,"zone",it.zonePrice,it.zonePeak,m.now,now))dirty=true;}
       if(m.status==="LEG2"&&!it.legAt){it.legAt=now;it.legPrice=m.now;it.legHi=m.leg.zone[0];it.legStop=m.leg.stop;it.legT1=m.leg.t1;it.legMv=m.leg.t1-m.now;it.legPause=m.leg.pause;dirty=true;notify(g,c,m,it);}
       if(it.legAt){const la=now-it.legAt;for(const[k,ms]of[["l1h",H],["l4h",4*H]])if(la>=ms&&!it[k]){out(it,k,m.now,it.legPrice);dirty=true;}}
+      if(it.legAt&&it.legPrice>0){if(m.now>(it.legPeak||0)){it.legPeak=m.now;dirty=true;}if(follow(g,it,"leg",it.legPrice,it.legPeak,m.now,now))dirty=true;}
       it.status=m.status;
       rows.push({symbol:g.symbol,base:g.base,name:c.mcapName||null,addedAt:g.addedAt,rule:g.rule,tf:g.tf||"",count:g.count||1,manual:!!g.manual,entry:g.price,
         now:sig(m.now),hi:sig(m.hi),lo:sig(m.lo),ext:r2(m.ext),pump:r1(m.pump),retr:r1(m.retr),r15:r1(m.r15),r1h:r1(m.r1h),r4h:r1(m.r4h),rsiTf:r1(m.rTf),
         score:m.score,parts:m.parts,status:m.status,zone:[sig(m.zone[0]),sig(m.zone[1])],stop:sig(m.stop),t1:sig(m.t1),t2:sig(m.t2),rr:r1(m.rr),
-        o1h:it.o1h||null,o4h:it.o4h||null,o24h:it.o24h||null,zoneAt:it.zoneAt||null,zonePrice:sig(it.zonePrice),zoneScore:it.zoneScore||null,z1h:it.z1h||null,z4h:it.z4h||null,legAt:it.legAt||null,legPrice:sig(it.legPrice),l1h:it.l1h||null,l4h:it.l4h||null,pause:m.leg?r1(m.leg.pause):null,quoteVolume:c.quoteVolume||0,guarded:!!m.guarded});
+        o1h:it.o1h||null,o4h:it.o4h||null,o24h:it.o24h||null,zoneAt:it.zoneAt||null,zonePrice:sig(it.zonePrice),sinceBuy:it.zonePrice>0?r2((m.now/it.zonePrice-1)*100):null,peakBuy:it.zonePrice>0&&it.zonePeak?r2((it.zonePeak/it.zonePrice-1)*100):null,zoneMs:it.zoneMs||0,sinceLeg:it.legPrice>0?r2((m.now/it.legPrice-1)*100):null,peakLeg:it.legPrice>0&&it.legPeak?r2((it.legPeak/it.legPrice-1)*100):null,legMs:it.legMs||0,zoneScore:it.zoneScore||null,z1h:it.z1h||null,z4h:it.z4h||null,legAt:it.legAt||null,legPrice:sig(it.legPrice),l1h:it.l1h||null,l4h:it.l4h||null,pause:m.leg?r1(m.leg.pause):null,quoteVolume:c.quoteVolume||0,guarded:!!m.guarded});
     }
     /* coins that left the watchlist stay in the records (for the stats) but are marked gone */
     const live=new Set(list.map(g=>g.symbol+"|"+g.addedAt));
     for(const k of Object.keys(db.items))if(!live.has(k)&&!db.items[k].gone){db.items[k].gone=true;dirty=true;}
     const keys=Object.keys(db.items);if(keys.length>KEEP){keys.sort((a,b)=>db.items[a].addedAt-db.items[b].addedAt);for(const k of keys.slice(0,keys.length-KEEP))delete db.items[k];dirty=true;}
-    const order={BUY:0,LEG2:1,WATCH:2,WAIT:3,EXTENDED:4,AVOID:5};
+    const order={BUY:0,LEG2:1,WATCH:2,DIP:3,WAIT:4,EXTENDED:5,AVOID:6};
     rows.sort((a,b)=>order[a.status]-order[b.status]||b.score-a.score||b.addedAt-a.addedAt);
     view={items:rows,at:now};
     if(dirty)save();
+  }
+
+  /* After a coin reached BEST BUY (or 2nd Leg): report how far it ran since that signal, at +5 / 10 / 20 / 40 / 80 % (once each, using the
+     highest price reached). Old records are initialised silently so a restart never replays old milestones. */
+  const MS=[5,10,20,40,80];
+  function follow(g,it,kind,p0,peak,nowP,now){
+    const key=kind==="leg"?"legMs":"zoneMs",at=kind==="leg"?it.legAt:it.zoneAt,pk=(Math.max(peak||0,nowP)/p0-1)*100;
+    const hit=MS.filter(x=>x<=pk).pop()||0;
+    if(it[key]===undefined){it[key]=hit;return true;}                                   // first sighting of this record: silent
+    if(hit<=it[key])return false;
+    it[key]=hit;
+    if(now-at>48*H)return true;                                                         // stale signal: record it, no message
+    try{broadcast("buyzone",{symbol:g.symbol,base:g.base,kind:"up",pct:hit,from:kind});}catch{}
+    if(S().telegram){
+      const f=x=>{const v=sig(x);return v==null?"—":String(v);},cur=(nowP/p0-1)*100;
+      const msg=[(kind==="leg"?"🚀 2ND LEG":"✦ BEST BUY")+" update · "+g.base,"Up "+hit+"% since the "+(kind==="leg"?"2nd Leg":"BEST BUY")+" signal (now "+(cur>=0?"+":"")+cur.toFixed(1)+"%, highest "+(pk>=0?"+":"")+pk.toFixed(1)+"%)",
+        "Signal price "+f(p0)+" → now "+f(nowP)+" · signalled "+Math.round((now-at)/60000)+" min ago","Decision aid only, not financial advice."];
+      alerts.sendTelegram(msg.join("\n")).catch(e=>logErr(e));
+    }
+    return true;
   }
 
   /* Telegram + on-page notice when a coin first reaches the buy zone */
@@ -132,7 +160,7 @@ export function createBuyZone({app,coins,calc,rsi,alerts,broadcast,logErr}){
     const f=x=>{const v=sig(x);return v==null?"—":String(v);};
     const L2=m.status==="LEG2";
     const lines=[(L2?"🚀 2ND LEG · ":"✦ BEST BUY ZONE · ")+g.base,L2?"Breaking above its pause high after a pump · price "+f(m.now):"Score "+m.score+"/100 · price "+f(m.now),
-      (L2?"Breakout area ":"Entry zone ")+f(m.zone[0])+" – "+f(m.zone[1]),"Stop "+f(m.stop)+" · Target "+f(m.t1)+(m.rr?" · R:R "+m.rr.toFixed(1):""),
+      (L2?"Breakout area ":"Entry zone ")+f(m.zone[0])+" – "+f(m.zone[1]),
       "RSI 15m "+(m.r15==null?"—":m.r15.toFixed(0))+" · 1h "+(m.r1h==null?"—":m.r1h.toFixed(0))+" · 4h "+(m.r4h==null?"—":m.r4h.toFixed(0)),
       (L2?"Paused "+(m.leg.pause).toFixed(0)+"% range, now "+m.leg.chase.toFixed(1)+"% above its high":"Pullback "+m.retr.toFixed(0)+"% of the pump")+" · alert: "+(g.rule||"")+(g.tf?" ("+g.tf+")":""),"Decision aid only, not financial advice."];
     alerts.sendTelegram(lines.join("\n")).catch(e=>logErr(e));

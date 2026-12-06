@@ -1,7 +1,9 @@
 /* HD view: the screener as a full-screen "market vortex", in the style of the reference video.
    The tunnel animation runs behind; every coin is a glowing node. Distance from the centre = RSI (centre oversold, rim overbought),
    angle = spread by volume rank so the field swirls like a vortex, size = 24h volume, colour = RSI zone. Golden coins carry a gold star.
-   It shows the same coins, timeframe and filters as the screener. Hover a node for its card, click to open the chart. Esc closes. */
+   HD has its own filters (the ⚙ Filters panel: Futures / Spot only / All, RSI zones, minimum volume, Golden only, hide big coins, search, labels,
+   colour and size options, saved in this browser). It only shares the timeframe with the screener. BTC dumping shows as a warning chip, nothing is blocked.
+   Hover a node for its card, click to open the chart. Esc closes. */
 (()=>{
 const $=id=>document.getElementById(id);
 const view=$("hd-view"),btn=$("hd");if(!view||!btn)return;
@@ -12,6 +14,14 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",
 const reduce=matchMedia("(prefers-reduced-motion: reduce)");
 let open=false,raf=0,W=0,H=0,dpr=1,tun=null,nodes=[],byId=new Map(),lastBuild=0,hover=null,mx=-1,my=-1,t0=0,hudAt=0,pinned=null,tf="4h",cx=0,cy=0,R0=0,R1=0;
 const sprites={};
+/* ---- HD filters (own, saved in this browser) ---- */
+const FDEF={mkt:"all",zones:{overbought:1,strong:1,neutral:1,weak:1,oversold:1},minVol:0,gold:false,hideBig:false,q:"",labels:"auto",colour:"zone",sizeBy:"vol"};
+let F=JSON.parse(JSON.stringify(FDEF)),bigSet=null,maxMcap=1.5e9,total=0,shown=0,capped=false;
+try{const s=JSON.parse(localStorage.getItem("nvx-hd")||"null");if(s&&typeof s==="object")F={...F,...s,zones:{...F.zones,...(s.zones||{})}};}catch{}
+const saveF=()=>{try{localStorage.setItem("nvx-hd",JSON.stringify(F));}catch{}};
+async function loadBig(){if(bigSet)return;try{const r=await fetch("/api/radar",{cache:"no-store"});if(r.ok){const d=await r.json();bigSet=new Set(d.bigList||[]);if(d.settings&&d.settings.maxMcap)maxMcap=d.settings.maxMcap;lastBuild=0;}}catch{}}
+const lerp3=(a,b,t)=>a.map((v,i)=>Math.round(v+(b[i]-v)*t));
+const chgCol=ch=>!Number.isFinite(ch)?ZC.loading:ch>=0?lerp3(ZC.neutral,[30,236,150],Math.min(1,ch/12)):lerp3(ZC.neutral,[255,69,104],Math.min(1,-ch/12));
 function sprite(rgb){const k=rgb.join(","),s=sprites[k];if(s)return s;const c=document.createElement("canvas");c.width=c.height=64;const g=c.getContext("2d"),r=g.createRadialGradient(32,32,0,32,32,32);
   r.addColorStop(0,"rgba("+k+",1)");r.addColorStop(.18,"rgba("+k+",.7)");r.addColorStop(.5,"rgba("+k+",.16)");r.addColorStop(1,"rgba("+k+",0)");g.fillStyle=r;g.fillRect(0,0,64,64);return sprites[k]=c;}
 
@@ -25,14 +35,26 @@ const rOf=rsi=>R0+(R1-R0)*Math.max(0,Math.min(100,rsi))/100;
 function build(now){
   if(now-lastBuild<900)return;lastBuild=now;
   tf=$("tf")?$("tf").value:"4h";
-  const list=(typeof coinList==="function"?coinList():[...coins.values()]).filter(c=>Number.isFinite(c.rsis&&c.rsis[tf])).slice(0,700);
   const gold=window.NvxGolden&&NvxGolden.list?new Set((NvxGolden.list()||[]).map(g=>g.symbol)):new Set();
+  const q=F.q.trim().toLowerCase();
+  let all=[...coins.values()].filter(c=>Number.isFinite(c.rsis&&c.rsis[tf]));total=all.length;
+  let list=all.filter(c=>{
+    if(F.mkt==="fut"&&!c.hasFutures)return false;if(F.mkt==="spot"&&c.hasFutures)return false;
+    if(!F.zones[zone(c.rsis[tf])])return false;
+    if((c.quoteVolume||0)<F.minVol)return false;
+    if(F.gold&&!gold.has(c.symbol))return false;
+    if(F.hideBig&&(c.mcap>0?c.mcap>maxMcap:bigSet&&bigSet.has(String(c.base||"").toUpperCase())))return false;
+    if(q&&!(String(c.base||"").toLowerCase().includes(q)||String(c.name||"").toLowerCase().includes(q)))return false;
+    return true;}).sort((a,b)=>(b.quoteVolume||0)-(a.quoteVolume||0));
+  capped=list.length>900;list=list.slice(0,900);shown=list.length;
   const maxV=Math.max(1,...list.map(c=>c.quoteVolume||0)),seen=new Set();
   nodes=list.map((c,i)=>{
     seen.add(c.symbol);let n=byId.get(c.symbol);
     if(!n){n={sym:c.symbol,r:rOf(c.rsis[tf]),ph:Math.random()*TAU};byId.set(c.symbol,n);}
     n.c=c;n.base=c.base;n.rsi=c.rsis[tf];n.rt=rOf(n.rsi);n.a0=i*GA;n.rank=i;n.z=zone(n.rsi);n.gold=gold.has(c.symbol);
-    n.s=2+Math.min(5.5,Math.log10(1+(c.quoteVolume||0))/Math.log10(1+maxV)*5.5);return n;});
+    n.col=F.colour==="chg"?chgCol(c.change24h):ZC[n.z]||ZC.neutral;
+    n.hit=!!q;
+    n.s=F.sizeBy==="move"?2+Math.min(5.5,Math.abs(Number.isFinite(c.change24h)?c.change24h:0)/20*5.5):2+Math.min(5.5,Math.log10(1+(c.quoteVolume||0))/Math.log10(1+maxV)*5.5);return n;});
   for(const k of byId.keys())if(!seen.has(k))byId.delete(k);
   legend(list);
 }
@@ -47,7 +69,9 @@ function hud(now){
   if(now-hudAt<1000)return;hudAt=now;
   const fx=window.NvxFx,m=fx?fx.mood():"neutral",c=fx?fx.rgb():[38,226,190],vals=nodes.map(n=>n.rsi),avg=vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:0;
   view.style.setProperty("--hd","rgb("+c.join(",")+")");
-  $("hd-mood").innerHTML='<small>MARKET MOOD</small><b>'+m.toUpperCase()+'</b><span>avg RSI '+avg.toFixed(1)+' · '+tf.toUpperCase()+' · '+nodes.length+' coins</span>';
+  const bt=fx&&fx.btc?fx.btc():null;
+  $("hd-mood").innerHTML='<small>MARKET MOOD</small><b>'+m.toUpperCase()+'</b><span>avg RSI '+avg.toFixed(1)+' · '+tf.toUpperCase()+' · '+shown+' of '+total+' coins'+(capped?' (top 900 by volume)':'')+'</span>'+
+    (bt&&bt.on?'<em class="hd-btc">⚠ BTC dumping '+(bt.d1!=null?bt.d1.toFixed(1)+'% in 1 h':'')+' · warning only</em>':'');
   $("hd-clock").textContent=new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"});
   const box=$("hd-tfs");if(!box.dataset.k){box.dataset.k=1;box.innerHTML=["5m","15m","1h","4h","1d"].map(t=>'<button type="button" data-tf="'+t+'">'+t.toUpperCase()+'</button>').join("");
     box.onclick=e=>{const b=e.target.closest("[data-tf]");if(!b)return;const sel=$("tf");sel.value=b.dataset.tf;sel.dispatchEvent(new Event("change",{bubbles:true}));lastBuild=0;};}
@@ -83,16 +107,16 @@ function frame(t){
   ctx.globalCompositeOperation="lighter";
   for(const n of nodes){
     n.r+=(n.rt-n.r)*.06;const[x,y]=pos(n,T);n.x=x;n.y=y;
-    const c=n.gold?GOLD:ZC[n.z]||ZC.neutral,pulse=n.gold?1+.35*Math.sin(T*3+n.ph):1+.12*Math.sin(T*1.6+n.ph);
+    const c=n.gold?GOLD:n.col||ZC.neutral,pulse=n.gold?1+.35*Math.sin(T*3+n.ph):1+.12*Math.sin(T*1.6+n.ph);
     const gs=n.s*(n.gold?7:4.2)*pulse;ctx.globalAlpha=Math.min(1,(n.gold?.9:.55)*Math.min(1.4,boost));ctx.drawImage(sprite(c),x-gs,y-gs,gs*2,gs*2);
     const dx=x-mx,dy=y-my,d=dx*dx+dy*dy;if(d<bd){bd=d;best=n;}
   }
   ctx.globalAlpha=1;ctx.globalCompositeOperation="source-over";
-  for(const n of nodes){const c=n.gold?GOLD:ZC[n.z]||ZC.neutral;ctx.fillStyle="rgb("+c+")";ctx.beginPath();ctx.arc(n.x,n.y,n.s*.55+(n.gold?1:0),0,TAU);ctx.fill();}
+  for(const n of nodes){const c=n.gold?GOLD:n.col||ZC.neutral;ctx.fillStyle="rgb("+c+")";ctx.beginPath();ctx.arc(n.x,n.y,n.s*.55+(n.gold?1:0),0,TAU);ctx.fill();}
   hover=best||null;
   /* labels: golden, the most-traded, RSI extremes, and the hovered / pinned coin */
   ctx.font="600 11px ui-monospace,Menlo,Consolas,monospace";ctx.textBaseline="middle";
-  const want=nodes.filter(n=>n.gold||n.rank<16||n.rsi>=78||n.rsi<=18||n===hover||n===pinned);
+  const L=F.labels,want=nodes.filter(n=>n===hover||n===pinned||n.hit||(L==="none"?false:L==="gold"?n.gold:L==="few"?n.gold||n.rank<6:L==="many"?n.gold||n.rank<45||n.rsi>=70||n.rsi<=30:n.gold||n.rank<16||n.rsi>=78||n.rsi<=18));
   want.sort((a,b)=>(b===hover||b===pinned)-(a===hover||a===pinned)||b.gold-a.gold||a.rank-b.rank);
   for(const n of want){const w=ctx.measureText(n.base).width+14,x=n.x+8,y=n.y-9;
     if(!(n===hover||n===pinned)&&placed.some(p=>Math.abs(p[0]-x)<(p[2]+w)/2+4&&Math.abs(p[1]-y)<13))continue;placed.push([x+w/2,y,w]);
@@ -137,11 +161,40 @@ cv.addEventListener("click",e=>{pt(e);
   if(e.pointerType==="touch"||e.detail===0||navigator.maxTouchPoints>0&&!matchMedia("(hover:hover)").matches){if(pinned===n&&typeof openDetail==="function")openDetail(n.sym);else pinned=n;}
   else if(typeof openDetail==="function")openDetail(n.sym);});
 
+/* ---- filter panel ---- */
+const fp=$("hd-fp"),fbtn=$("hd-f");
+const ZN=["overbought","strong","neutral","weak","oversold"],VOLS=[[0,"Any"],[1e5,"$100K+"],[5e5,"$500K+"],[1e6,"$1M+"],[5e6,"$5M+"],[2e7,"$20M+"]];
+const seg=(key,opts)=>'<div class="hd-seg">'+opts.map(([v,l])=>'<button type="button" data-k="'+key+'" data-v="'+v+'" class="'+(String(F[key])===String(v)?"on":"")+'">'+l+'</button>').join("")+'</div>';
+function paintPanel(){
+  fp.innerHTML='<div class="hd-fh"><b>FILTERS</b><span>'+shown+' of '+total+'</span></div>'+
+    '<label>Market</label>'+seg("mkt",[["all","All"],["fut","Futures"],["spot","Spot only"]])+
+    '<label>RSI zones ('+tf.toUpperCase()+')</label><div class="hd-seg wrap">'+ZN.map(z=>'<button type="button" data-z="'+z+'" class="'+(F.zones[z]?"on":"")+'" style="--zc:rgb('+ZC[z]+')">'+z+'</button>').join("")+'</div>'+
+    '<label>Min 24h volume</label>'+seg("minVol",VOLS)+
+    '<label>Search</label><input id="hd-q" type="search" placeholder="coin or name" value="'+esc(F.q)+'" autocomplete="off">'+
+    '<div class="hd-tg"><button type="button" data-t="gold" class="'+(F.gold?"on":"")+'">✦ Golden only</button><button type="button" data-t="hideBig" class="'+(F.hideBig?"on":"")+'" title="Hides coins above the market-cap limit set in the Early Pump Radar settings">Hide big coins (mcap)</button></div>'+
+    '<label>Labels</label>'+seg("labels",[["auto","Auto"],["few","Few"],["many","Many"],["gold","Golden"],["none","None"]])+
+    '<label>Colour by</label>'+seg("colour",[["zone","RSI zone"],["chg","24h move"]])+
+    '<label>Size by</label>'+seg("sizeBy",[["vol","Volume"],["move","24h move"]])+
+    '<button type="button" class="hd-reset" data-reset="1">Reset filters</button>';
+  const q=$("hd-q");if(q)q.oninput=()=>{F.q=q.value;saveF();lastBuild=0;const c=fp.querySelector(".hd-fh span");if(c)c.textContent="…";setTimeout(()=>{const s=fp.querySelector(".hd-fh span");if(s)s.textContent=shown+" of "+total;},1100);};
+}
+fp.onclick=e=>{
+  const b=e.target.closest("button");if(!b)return;
+  if(b.dataset.k){F[b.dataset.k]=b.dataset.k==="minVol"?Number(b.dataset.v):b.dataset.v;}
+  else if(b.dataset.z)F.zones[b.dataset.z]=F.zones[b.dataset.z]?0:1;
+  else if(b.dataset.t)F[b.dataset.t]=!F[b.dataset.t];
+  else if(b.dataset.reset)F=JSON.parse(JSON.stringify(FDEF));
+  else return;
+  saveF();lastBuild=0;if(F.hideBig)loadBig();build(performance.now());paintPanel();
+};
+fbtn.onclick=()=>{fp.hidden=!fp.hidden;if(!fp.hidden)paintPanel();};
+['pointerdown','pointermove','click'].forEach(t=>fp.addEventListener(t,e=>e.stopPropagation()));
+
 /* ---- open / close ---- */
 function openHD(){
   if(open)return;open=true;view.hidden=false;document.body.classList.add("hd-on");
   try{if(!document.fullscreenElement&&document.documentElement.requestFullscreen)document.documentElement.requestFullscreen({navigationUI:"hide"}).catch(()=>{});}catch{}
-  size();if(window.NvxTunnel){tun=tun||NvxTunnel.make(bgC,{page:true});if(tun){tun.resize();tun.start();}}
+  loadBig();size();if(window.NvxTunnel){tun=tun||NvxTunnel.make(bgC,{page:true});if(tun){tun.resize();tun.start();}}
   t0=performance.now();lastBuild=0;hudAt=0;pinned=null;mx=my=-999;raf=requestAnimationFrame(frame);
 }
 function closeHD(){
@@ -152,5 +205,5 @@ btn.onclick=openHD;$("hd-x").onclick=closeHD;
 addEventListener("keydown",e=>{if(e.key==="Escape"&&open&&!document.querySelector(".detail-drawer.open"))closeHD();});
 addEventListener("resize",()=>{if(open){size();if(tun)tun.resize();}});
 document.addEventListener("fullscreenchange",()=>{if(open&&!document.fullscreenElement&&matchMedia("(display-mode: fullscreen)").matches===false){/* leaving fullscreen with Esc keeps HD open */}});
-window.NvxHD={open:openHD,close:closeHD,isOpen:()=>open,nodes:()=>nodes.map(n=>({sym:n.sym,x:n.x,y:n.y}))};
+window.NvxHD={open:openHD,close:closeHD,isOpen:()=>open,filters:()=>F,nodes:()=>nodes.map(n=>({sym:n.sym,x:n.x,y:n.y}))};
 })();

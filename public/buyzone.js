@@ -9,8 +9,8 @@ const ago=ms=>{const s=Math.max(0,Math.floor(ms/1000));return s<60?"just now":s<
 const pct=v=>v==null||!isFinite(v)?"—":(v>=0?"+":"")+v.toFixed(2)+"%";
 const px=v=>v==null?"—":"$"+(typeof money==="function"?money(v):v);
 const note=(m)=>{if(window.NvxSound)NvxSound.toast("<b>"+esc(m)+"</b>",null,6000);};
-let accent="70,200,255",RD=null,D=null,filter="all",tab="screener",off=0,fx=null;
-const LABEL={BUY:"BEST BUY",LEG2:"🚀 2ND LEG",WATCH:"WATCH",WAIT:"WAIT",EXTENDED:"EXTENDED · wait",AVOID:"AVOID"};
+let accent="70,200,255",RD=null,D=null,PL=null,LAB=null,TOP=null,filter="all",tab="screener",off=0,fx=null;
+const LABEL={BUY:"BEST BUY",LEG2:"🚀 2ND LEG",WATCH:"WATCH",WAIT:"WAIT",DIP:"DIP · wait for recovery",EXTENDED:"EXTENDED · wait",AVOID:"AVOID"};
 
 /* ---------- tabs ---------- */
 function setTab(t,save){
@@ -45,26 +45,63 @@ function watchGood(){
 async function load(){
   try{const r=await fetch("/api/buyzone",{cache:"no-store"});if(!r.ok)return;D=await r.json();off=Date.now()-D.now;render();}catch{}
   try{const r=await fetch("/api/radar",{cache:"no-store"});if(r.ok){RD=await r.json();renderRadar();}}catch{}
-  watchGood();
+  watchGood();watchRuns();loadLab();
+}
+let lastLab=0;
+async function loadLab(force){
+  const now=Date.now();if(!force&&now-lastLab<(LAB&&LAB.run&&LAB.run.running?3000:20000))return;lastLab=now;
+  try{const r=await fetch("/api/pumplab",{cache:"no-store"});if(r.ok){LAB=await r.json();renderLab();}}catch{}
+  try{const r=await fetch("/api/pumplab/top",{cache:"no-store"});if(r.ok){TOP=await r.json();renderLab();}}catch{}
+  try{const r=await fetch("/api/pumplab/scores",{cache:"no-store"});if(r.ok){PL=await r.json();if(D)renderTable(D.items||[]);if(RD)renderRadar();}}catch{}
+}
+/* Pump Potential cell: 0-100 = how much the moment looks like the moments before real pumps (learned by the Pump Lab) */
+function pp(sym){
+  const it=PL&&PL.items&&PL.items[sym];
+  if(!it)return'<td class="gz-pp muted" title="'+(PL&&!PL.hasModel?"Run the Pump Lab backfill first":"No score yet")+'">—</td>';
+  const k=it.score>=90?"hot":it.score>=70?"warm":"cool",tip=(it.good.length?"Looks like pre-pump: "+it.good.join("; "):"Nothing stands out")+(it.bad.length?" · Against: "+it.bad.join("; "):"");
+  return'<td class="gz-pp" title="'+esc(tip)+'"><span class="pp pp-'+k+'">'+it.score+'</span><small>'+esc(it.good.slice(0,1).join(""))+'</small></td>';
 }
 function why(r){
   const p=r.parts||{};
-  if(r.guarded)return"BTC is dumping, signal paused";
   if(r.status==="BUY"){const g=[];if(p.pullback>=30)g.push("healthy pullback");if(p.cooled>=20)g.push("RSI cooled");if(p.trend>=12)g.push("higher timeframes strong");if(p.turning>=15)g.push("turning up");return g.join(" · ");}
   if(r.status==="LEG2")return"paused "+(r.pause==null?"":r.pause.toFixed(0)+"% range · ")+"breaking its high, RSI rising";
   if(r.status==="EXTENDED")return r.ext>=8||r.ext>0?"still pumping ("+pct(r.ext)+" since alert)":"RSI very hot, wait for it to cool";
-  if(r.status==="AVOID")return r.ext<0?"below the alert price ("+pct(r.ext)+")":"1h RSI weak";
+  if(r.status==="DIP")return"flushed below the alert price ("+pct(r.ext)+"), structure intact: waiting for it to lift off the low and RSI 15m to turn up";
+  if(r.status==="AVOID")return r.retr>75?"gave back most of the pump":r.ext<0?"structure broken (below its pre-pump base)":"1h and 4h momentum both weak";
   const m=[];if(p.pullback===0)m.push("waiting for a pullback");if(p.cooled===0)m.push("RSI not cooled");if(p.turning<15)m.push("not turning up yet");if(p.trend<20)m.push("higher timeframe weak");return m.slice(0,2).join(" · ");
+}
+/* how far a coin ran after it first became BEST BUY / 2nd Leg (price at that moment -> now, and the highest point since) */
+function sinceBuy(r){
+  const one=(label,at,p0,now,pk)=>'<div><small>'+label+' '+ago(Date.now()-at)+'</small><b class="'+(now>=0?"pos":"neg")+'">'+pct(now)+'</b>'+(pk!=null?' <small>high '+pct(pk)+'</small>':"")+'</div>';
+  const parts=[];
+  if(r.zoneAt)parts.push(one("✦ BEST BUY",r.zoneAt,r.zonePrice,r.sinceBuy,r.peakBuy));
+  if(r.legAt)parts.push(one("🚀 2nd Leg",r.legAt,r.legPrice,r.sinceLeg,r.peakLeg));
+  return'<td class="gz-sb">'+(parts.join("")||'<span class="muted">not yet</span>')+'</td>';
+}
+/* voice + toast when a coin that reached BEST BUY / 2nd Leg keeps running: "STRK is up 10 percent since best buy" */
+let msSeen=null;
+function watchRuns(){
+  if(!D)return;
+  const cur={};for(const r of D.items||[]){cur[r.symbol+"|b"]=r.zoneMs||0;cur[r.symbol+"|l"]=r.legMs||0;}
+  if(msSeen){
+    const ups=[];for(const r of D.items||[]){
+      if((r.zoneMs||0)>(msSeen[r.symbol+"|b"]||0))ups.push({base:r.base,pct:r.zoneMs,w:"best buy"});
+      if((r.legMs||0)>(msSeen[r.symbol+"|l"]||0))ups.push({base:r.base,pct:r.legMs,w:"second leg"});}
+    if(ups.length){
+      if(window.NvxFx){NvxFx.flash(5000);if(window.NvxSound)NvxSound.goodChime();NvxFx.speak(ups.slice(0,3).map(u=>u.base.replace(/USDT$/,"")+" is up "+u.pct+" percent since "+u.w).join(". "));}
+      if(window.NvxSound)NvxSound.toast("<b>"+ups.slice(0,3).map(u=>esc(u.base)+" +"+u.pct+"% since "+u.w).join(" · ")+"</b>",null,9000);}
+  }
+  msSeen=cur;
 }
 function inZone(r){return r.now!=null&&r.zone[0]!=null&&r.now>=r.zone[0]&&r.now<=r.zone[1];}
 function render(){
   if(!D)return;
-  const s=D.settings,items=D.items||[],c={BUY:0,LEG2:0,WATCH:0,WAIT:0,EXTENDED:0,AVOID:0};items.forEach(r=>c[r.status]++);
-  {const g=$("gz-guard"),m=D.market;if(g){if(m&&m.on){g.hidden=false;g.innerHTML="<b>⚠ BTC is dumping</b> (BTC "+pct(m.d1)+" in about 1 h"+(m.d15<0?", "+pct(m.d15)+" in 15 min":"")+"). BEST BUY and 2nd Leg signals are paused until it calms down — most coins follow BTC when it falls.";}else g.hidden=true;}}
+  const s=D.settings,items=D.items||[],c={BUY:0,LEG2:0,WATCH:0,DIP:0,WAIT:0,EXTENDED:0,AVOID:0};items.forEach(r=>c[r.status]++);
+  {const g=$("gz-guard"),m=D.market;if(g){if(m&&m.on){g.hidden=false;g.innerHTML="<b>⚠ BTC is dumping</b> (BTC "+pct(m.d1)+" in about 1 h"+(m.d15<0?", "+pct(m.d15)+" in 15 min":"")+"). Just a warning: signals are still shown, but be careful with new entries.";}else g.hidden=true;}}
   accent=(c.BUY||c.LEG2)?"40,224,168":"70,200,255";
   const tb=$("tab-bz");if(tb){tb.hidden=!(c.BUY+c.LEG2);tb.textContent=c.BUY+c.LEG2;}
   $("gz-sub").textContent=s.enabled?"Coins from your alerts, scored on whether now is a sensible place to buy · refreshes every few seconds":"Engine is OFF — turn it on in Settings";
-  $("gz-sum").innerHTML=[["all","All",items.length],["BUY","BEST BUY",c.BUY],["LEG2","2nd Leg",c.LEG2],["WATCH","Watch",c.WATCH],["WAIT","Wait",c.WAIT],["EXTENDED","Extended",c.EXTENDED],["AVOID","Avoid",c.AVOID]]
+  $("gz-sum").innerHTML=[["all","All",items.length],["BUY","BEST BUY",c.BUY],["LEG2","2nd Leg",c.LEG2],["WATCH","Watch",c.WATCH],["DIP","Dip",c.DIP],["WAIT","Wait",c.WAIT],["EXTENDED","Extended",c.EXTENDED],["AVOID","Avoid",c.AVOID]]
     .map(([k,l,n])=>'<button type="button" class="gz-chip s-'+k+(filter===k?" on":"")+'" data-f="'+k+'">'+l+' <b>'+n+'</b></button>').join("");
   document.querySelectorAll("#gz-sum [data-f]").forEach(b=>b.onclick=()=>{filter=b.dataset.f;render();});
   renderTable(items);renderStats();if($("gz-settings").hidden)fillSettings();
@@ -73,16 +110,16 @@ function renderTable(items){
   const body=$("gz-body"),rows=items.filter(r=>filter==="all"||r.status===filter);
   if(!items.length){body.innerHTML='<p class="g-empty">No coins yet. When one of your alerts fires on a coin it appears here with a buy-zone score.<br><small>Make sure “Add to Golden Watchlist” is ticked on your alerts.</small></p>';return;}
   if(!rows.length){body.innerHTML='<p class="g-empty">No coins in this group right now.</p>';return;}
-  body.innerHTML='<div class="g-scroll gz-scroll"><table class="g-table gz-table"><thead><tr><th>Coin</th><th>Status</th><th>Score</th><th>Price now</th><th>Entry zone</th><th>Stop</th><th>Target</th><th>R:R</th><th>Pullback</th><th>Since alert</th><th>RSI 15m·1h·4h</th><th>Alert</th><th>After alert</th></tr></thead><tbody>'+
+  body.innerHTML='<div class="g-scroll gz-scroll"><table class="g-table gz-table"><thead><tr><th>Coin</th><th>Status</th><th>Score</th><th title="How much this looks like the moments before real pumps (Pump Lab)">Pump potential</th><th>Price now</th><th>Entry zone</th><th title="How far the coin ran after it first became BEST BUY (or 2nd Leg), and its highest point since">Since BEST BUY</th><th>Pullback</th><th>Since alert</th><th>RSI 15m·1h·4h</th><th>Alert</th><th>After alert</th></tr></thead><tbody>'+
   rows.map(r=>{
     const z=inZone(r),parts=r.parts||{},tip="Pullback "+parts.pullback+"/30 · RSI cooled "+parts.cooled+"/20 · Trend "+parts.trend+"/20 · Turning up "+parts.turning+"/15 · Holding "+parts.support+"/10 · Liquidity "+parts.liquidity+"/5";
     const after=[["1h",r.o1h],["4h",r.o4h],["24h",r.o24h]].map(([l,o])=>'<span class="'+(o?(o.pct>=0?"pos":"neg"):"muted")+'">'+l+" "+(o?pct(o.pct):"…")+'</span>').join(" ");
     return '<tr data-sym="'+esc(r.symbol)+'" class="gz-r s-'+r.status+'">'+
     '<td class="g-coin"><b>'+esc(r.base)+'</b>'+(r.count>1?' <span class="g-x">×'+r.count+'</span>':"")+(r.name?'<small class="gz-nm">'+esc(r.name)+'</small>':"")+'</td>'+
     '<td class="gz-st"><span class="gz-badge s-'+r.status+'">'+LABEL[r.status]+'</span><small>'+esc(why(r))+'</small></td>'+
-    '<td class="gz-score" title="'+esc(tip)+'"><div class="gz-bar"><i style="width:'+r.score+'%"></i></div><b>'+r.score+'</b></td>'+
+    '<td class="gz-score" title="'+esc(tip)+'"><div class="gz-bar"><i style="width:'+r.score+'%"></i></div><b>'+r.score+'</b></td>'+pp(r.symbol)+
     '<td><b>'+px(r.now)+'</b>'+(z?'<small class="gz-in">IN ZONE</small>':"")+'</td>'+
-    '<td>'+px(r.zone[0])+' – '+px(r.zone[1])+'</td><td class="neg">'+px(r.stop)+'</td><td class="pos">'+px(r.t1)+'</td><td>'+(r.rr==null?"—":r.rr.toFixed(1))+'</td>'+
+    '<td>'+px(r.zone[0])+' – '+px(r.zone[1])+'</td>'+sinceBuy(r)+
     '<td>'+(r.retr==null?"—":r.retr.toFixed(0)+"%")+'</td><td class="'+(r.ext>=0?"pos":"neg")+'">'+pct(r.ext)+'</td>'+
     '<td>'+[r.r15,r.r1h,r.r4h].map(v=>v==null?"—":Math.round(v)).join(" · ")+'</td>'+
     '<td class="g-when"><b>'+esc(r.rule||"")+'</b><small>'+esc(clock(r.addedAt))+'</small></td><td class="gz-after">'+after+'</td></tr>';}).join("")+'</tbody></table></div>';
@@ -110,10 +147,10 @@ function renderRadar(){
   const s=RD.settings,items=RD.items||[];
   $("gz-rd-sub").textContent=s.enabled?"Coins that just started moving with a volume jump · any coin, not only your alerts":"Radar is OFF (turn it on in Settings)";
   if(!items.length){el.innerHTML='<p class="g-empty gz-rd-warm">'+(!s.enabled?"Radar is off.":RD.warm<RD.warmNeed?"Warming up: collecting price and volume history ("+RD.warm+" / "+RD.warmNeed+" min). Hits appear here after that.":"No coin is starting a pump right now. Needs +"+s.movePct+"% in 10 min with volume "+s.volMult+"× normal after a quiet stretch.")+"</p>";}
-  else el.innerHTML='<div class="g-scroll"><table class="g-table gz-table"><thead><tr><th>Coin</th><th>Detected</th><th>Move 10m</th><th>Volume</th><th>At hit</th><th>Now</th><th>Since hit</th><th>After 15m · 1h · 4h</th><th></th></tr></thead><tbody>'+items.map(e=>{
+  else el.innerHTML='<div class="g-scroll"><table class="g-table gz-table"><thead><tr><th>Coin</th><th>Detected</th><th>Move 10m</th><th>Volume</th><th title="Pump Lab score">Pump potential</th><th>At hit</th><th>Now</th><th>Since hit</th><th>After 15m · 1h · 4h</th><th></th></tr></thead><tbody>'+items.map(e=>{
     const fresh=Date.now()-e.at<20*60000,after=[["15m",e.o15],["1h",e.o1h],["4h",e.o4h]].map(([l,v])=>'<span class="'+(v==null?"muted":v>=0?"pos":"neg")+'">'+l+" "+(v==null?"…":pct(v))+'</span>').join(" ");
     return '<tr data-sym="'+esc(e.symbol)+'" class="gz-r'+(fresh?" gz-rd-new":"")+'"><td class="g-coin"><b>'+esc(e.base)+'</b>'+(e.name?'<small class="gz-nm">'+esc(e.name)+'</small>':"")+'</td>'+
-    '<td class="g-when"><b>'+hms(e.at)+'</b><small>'+ago(Date.now()-e.at)+'</small></td><td class="pos"><b>'+pct(e.move)+'</b></td><td>'+e.surge.toFixed(1)+'×</td>'+
+    '<td class="g-when"><b>'+hms(e.at)+'</b><small>'+ago(Date.now()-e.at)+'</small></td><td class="pos"><b>'+pct(e.move)+'</b></td><td>'+e.surge.toFixed(1)+'×</td>'+pp(e.symbol)+
     '<td>'+px(e.price)+'</td><td><b>'+px(e.now)+'</b></td><td class="'+(e.since>=0?"pos":"neg")+'">'+pct(e.since)+'</td><td class="gz-after">'+after+'</td>'+
     '<td><button class="btn gz-rd-btn" type="button" data-gold="'+esc(e.symbol)+'">'+(window.NvxGolden&&NvxGolden.has(e.symbol)?"In Golden ✦":"+ Golden ✦")+'</button></td></tr>';}).join("")+'</tbody></table></div>';
   el.querySelectorAll("tr[data-sym]").forEach(tr=>tr.onclick=ev=>{if(ev.target.closest("[data-gold]"))return;if(typeof openDetail==="function")openDetail(tr.dataset.sym);});
@@ -124,12 +161,12 @@ function renderRadar(){
 function fillRadar(){
   if(!RD)return;const r=RD.settings;
   $("gz-rd-on").checked=!!r.enabled;$("gz-rd-tg").checked=!!r.telegram;$("gz-rd-move").value=r.movePct;$("gz-rd-vol").value=r.volMult;$("gz-rd-minv").value=r.minQuoteVolume;
-  $("gz-rd-cap").value=r.maxHourPct;$("gz-rd-cd").value=r.cooldownH;$("gz-rd-max").value=r.maxPerHour;$("gz-rd-big").checked=r.excludeBig!==false;$("gz-rd-excl").value=(r.excludeList||[]).join(" ");
-  if(RD.bigList)$("gz-rd-biglist").textContent=RD.bigList.slice(0,22).join(", ")+" … ("+RD.bigList.length+" coins incl. stablecoins)";
+  $("gz-rd-cap").value=r.maxHourPct;$("gz-rd-cd").value=r.cooldownH;$("gz-rd-max").value=r.maxPerHour;$("gz-rd-big").checked=r.excludeBig!==false;$("gz-rd-mcap").value=Math.round((r.maxMcap||1.5e9)/1e6);$("gz-rd-excl").value=(r.excludeList||[]).join(" ");
+  if(RD.bigList)$("gz-rd-biglist").textContent="Skips every coin whose market cap is above the limit below (BTC, ETH, TRX, DOGE, PEPE and the like). If a coin's market cap is unknown, a fixed list of "+RD.bigList.length+" major coins is used instead.";
 }
 $("gz-rd-cfg").onclick=()=>{const f=$("gz-rd-set");f.hidden=!f.hidden;if(!f.hidden)fillRadar();};
 $("gz-rd-save").onclick=async()=>{
-  const d=await call("PUT","/api/radar/settings",{enabled:$("gz-rd-on").checked,telegram:$("gz-rd-tg").checked,movePct:$("gz-rd-move").value,volMult:$("gz-rd-vol").value,minQuoteVolume:$("gz-rd-minv").value,maxHourPct:$("gz-rd-cap").value,cooldownH:$("gz-rd-cd").value,maxPerHour:$("gz-rd-max").value,excludeBig:$("gz-rd-big").checked,excludeList:$("gz-rd-excl").value});
+  const d=await call("PUT","/api/radar/settings",{enabled:$("gz-rd-on").checked,telegram:$("gz-rd-tg").checked,movePct:$("gz-rd-move").value,volMult:$("gz-rd-vol").value,minQuoteVolume:$("gz-rd-minv").value,maxHourPct:$("gz-rd-cap").value,cooldownH:$("gz-rd-cd").value,maxPerHour:$("gz-rd-max").value,excludeBig:$("gz-rd-big").checked,maxMcap:Number($("gz-rd-mcap").value)*1e6,excludeList:$("gz-rd-excl").value});
   if(d){$("gz-rd-msg").textContent="Saved ✓";setTimeout(()=>$("gz-rd-msg").textContent="",2500);await load();fillRadar();}
 };
 $("gz-rd-defaults").onclick=async()=>{if(!confirm("Reset the Early Pump Radar settings to the defaults?"))return;const d=await call("POST","/api/radar/settings/reset");if(d){await load();fillRadar();}};
@@ -208,6 +245,60 @@ function startFx(){
 }
 function stopFx(){if(fx){fx.stop();fx=null;}}
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopFx();else if(tab==="golden")startFx();});
+
+/* ---------- Pump Lab panel ---------- */
+const FNAME={volBuild:"Volume, last 1 h vs normal (×)",volSpike:"Biggest 15m volume bar vs normal (×)",coil:"Price range of the last 8 h (%)",rsi15:"RSI 15m",rsiTurn:"RSI 15m change in 1 h",dropped:"Drop from 6 h ago to its low (%)",recov:"Bounce off the 6 h low (%)",rel4h:"4 h move vs BTC (%)",chg24:"24 h change (%)",posRange:"Position in 24 h range (0 low, 1 high)"};
+const nf=v=>v==null?"—":Math.abs(v)>=100?v.toFixed(0):Math.abs(v)>=10?v.toFixed(1):v.toFixed(2);
+function binText(e,b){return b===0?"below "+nf(e[0]):b===e.length?"above "+nf(e[e.length-1]):nf(e[b-1])+" to "+nf(e[b]);}
+function renderLab(){
+  const el=$("gz-lab-body");if(!el||!LAB)return;
+  const r=LAB.report,run=LAB.run||{},s=LAB.settings;
+  const prog=$("gz-lab-prog");prog.hidden=!run.running;
+  if(run.running){$("gz-lab-bar").style.width=Math.round(run.done/Math.max(1,run.total)*100)+"%";$("gz-lab-ptxt").textContent="Backfilling "+run.done+" / "+run.total+" coins ("+(run.phase||"")+"). It runs slowly on purpose so the screener stays fast.";}
+  $("gz-lab-run").disabled=!!run.running;
+  $("gz-lab-sub").textContent=run.running?"Learning from past pumps…":r&&r.ok?r.events+" pumps from "+r.coins+" coins studied · last run "+ago(Date.now()-LAB.lastRun):"Learns from public MEXC candles what coins looked like before they pumped · no API key";
+  if(!r){el.innerHTML='<p class="g-empty gz-rd-warm">Not run yet. It starts by itself a few minutes after the screener has loaded, or press <b>Run backfill</b> (needs your PIN). It takes a few minutes.</p>';return;}
+  if(!r.ok){el.innerHTML='<p class="g-empty gz-rd-warm">'+esc(r.reason||"Not enough data yet.")+'</p>';return;}
+  const v=r.validation,top=v&&v.buckets[0];
+  let html=topHtml()+'<p class="gz-note gz-lab-intro">A pump = up <b>'+s.pumpPct+'%</b> within <b>'+s.windowH+' h</b>. Found <b>'+r.events+'</b> ('+r.bigEvents+' of them ≥ '+s.bigPct+'%). At a random moment a coin starts such a pump about <b>'+(r.baseRate==null?"—":r.baseRate+"%")+'</b> of the time. Pump Potential (0–100) says how much a coin\'s last hours look like the hours before those pumps, compared with normal moments.</p>';
+  if(v){
+    const strong=top&&top.lift>=1.8,weak=!top||top.lift<1.3;
+    html+='<div class="g-scroll"><table class="g-table gz-stat"><thead><tr><th>Score group (tested on newer data it did not learn from)</th><th>Pumps in this group</th><th>Normal moments</th><th>Lift</th><th>Rough pump chance</th></tr></thead><tbody>'+
+      v.buckets.map(x=>'<tr><td class="g-coin"><b>'+esc(x.label)+'</b></td><td>'+x.share+'% <small>('+x.events+')</small></td><td>'+x.controlShare+'%</td><td><b class="'+(x.lift>=1.3?"pos":x.lift<0.8?"neg":"")+'">'+x.lift+'×</b></td><td>'+(x.rate==null?"—":x.rate+"%")+'</td></tr>').join("")+'</tbody></table></div>'+
+      '<p class="gz-note">'+(strong?"<b>The score has a real edge on unseen data</b>: ":weak?"<b>Weak edge so far</b>, do not lean on the score: ":"<b>Some edge</b>: ")+'coins scoring 90+ were '+(top?top.lift:"—")+'× more likely to start a pump than a normal moment ('+v.testEvents+' test pumps, so treat it as a rough guide). It improves as more pumps are collected.</p>';
+  }else html+='<p class="gz-note">Not enough pumps yet to test the score on unseen data. It will be validated automatically once more pumps are collected.</p>';
+  html+='<details class="gz-lab-det"><summary>What pumps looked like before they started (vs normal)</summary><div class="g-scroll"><table class="g-table gz-stat"><thead><tr><th>Signal</th><th>Before pumps (median)</th><th>Normal (median)</th><th>Strongest zone</th><th>Lift</th></tr></thead><tbody>'+
+    r.features.map(f=>{let bi=0;f.weights.forEach((w,i)=>{if(w>f.weights[bi])bi=i;});const bn=f.bins[bi];
+      return'<tr><td class="g-coin"><b>'+esc(FNAME[f.name]||f.name)+'</b></td><td><b>'+nf(f.pumpMedian)+'</b></td><td>'+nf(f.normalMedian)+'</td><td>'+esc(binText(f.edges,bi))+'</td><td><b class="'+(bn.lift>=1.3?"pos":"")+'">'+bn.lift+'×</b></td></tr>';}).join("")+
+    '</tbody></table></div><p class="gz-note">Lift = how many times more common that zone is before pumps than at normal moments. All signals are plain price, volume and RSI 15m facts (no moving averages).</p></details>';
+  if(r.topPumps&&r.topPumps.length)html+='<p class="gz-note">Biggest pumps found: '+r.topPumps.map(p=>'<b>'+esc(p.s.replace(/USDT$/,""))+'</b> +'+Math.round(p.pk)+'% <small>('+clock(p.t)+')</small>').join(" · ")+'</p>';
+  html+='<p class="gz-note">Statistical decision aid only. A high score does not mean a coin will pump, and a pump can fade quickly. Not financial advice.</p>';
+  el.innerHTML=html;wireTop(el);
+}
+function wireTop(el){
+  el.querySelectorAll(".gz-top tr[data-sym]").forEach(tr=>tr.onclick=ev=>{if(ev.target.closest("[data-gold]"))return;if(typeof openDetail==="function")openDetail(tr.dataset.sym);});
+  el.querySelectorAll(".gz-top [data-gold]").forEach(x=>x.onclick=()=>{if(window.NvxGolden)NvxGolden.toggle(x.dataset.gold);setTimeout(renderLab,600);});
+}
+/* the market-wide board: coins that look most like the moments before pumps right now (no alert needed) */
+function topHtml(){
+  if(!TOP||!TOP.hasModel)return"";
+  const it=TOP.items||[];
+  if(!it.length)return'<p class="gz-note">🔭 <b>Highest Pump Potential right now</b>: scanning the market in batches, the list fills in a few minutes.</p>';
+  return'<div class="gz-top"><p class="gz-note"><b>🔭 Highest Pump Potential right now</b> · '+TOP.scanned+' coins scored in the last 25 min · not a prediction, check the chart</p><div class="g-scroll"><table class="g-table gz-table"><thead><tr><th>Coin</th><th>Score</th><th>Why it stands out</th><th>Price</th><th>24h</th><th></th></tr></thead><tbody>'+
+    it.map(e=>'<tr data-sym="'+esc(e.symbol)+'" class="gz-r"><td class="g-coin"><b>'+esc(e.base)+'</b>'+(e.name?'<small class="gz-nm">'+esc(e.name)+'</small>':"")+'</td><td><span class="pp pp-'+(e.top1?"hot":e.score>=70?"warm":"cool")+'">'+e.score+'</span>'+(e.top1?' <small>top 1%</small>':"")+'</td><td class="gz-why">'+esc(e.good.slice(0,3).join(" · ")||"nothing stands out")+'</td><td>'+px(e.price)+'</td><td class="'+(e.chg24>=0?"pos":"neg")+'">'+pct(e.chg24)+'</td><td><button class="btn gz-rd-btn" type="button" data-gold="'+esc(e.symbol)+'">'+(window.NvxGolden&&NvxGolden.has(e.symbol)?"In Golden ✦":"+ Golden ✦")+'</button></td></tr>').join("")+'</tbody></table></div></div>';
+}
+function fillLab(){
+  if(!LAB)return;const s=LAB.settings;
+  $("gz-lab-on").checked=s.enabled!==false;$("gz-lab-big").checked=s.excludeBig!==false;$("gz-lab-pump").value=s.pumpPct;$("gz-lab-win").value=s.windowH;$("gz-lab-bigp").value=s.bigPct;
+  $("gz-lab-minv").value=s.minQuoteVolume;$("gz-lab-max").value=s.maxCoins;$("gz-lab-pages").value=s.pages;$("gz-lab-ref").value=s.refreshH;
+}
+$("gz-lab-cfg").onclick=()=>{const f=$("gz-lab-set");f.hidden=!f.hidden;if(!f.hidden)fillLab();};
+$("gz-lab-run").onclick=async()=>{const d=await call("POST","/api/pumplab/run");if(d){note("Pump Lab started, it takes a few minutes");loadLab(true);}};
+$("gz-lab-save").onclick=async()=>{
+  const d=await call("PUT","/api/pumplab/settings",{enabled:$("gz-lab-on").checked,excludeBig:$("gz-lab-big").checked,pumpPct:$("gz-lab-pump").value,windowH:$("gz-lab-win").value,bigPct:$("gz-lab-bigp").value,minQuoteVolume:$("gz-lab-minv").value,maxCoins:$("gz-lab-max").value,pages:$("gz-lab-pages").value,refreshH:$("gz-lab-ref").value});
+  if(d){$("gz-lab-msg").textContent="Saved ✓ (applies from the next backfill)";setTimeout(()=>$("gz-lab-msg").textContent="",3500);loadLab(true);}
+};
+$("gz-lab-reset").onclick=async()=>{if(!confirm("Forget everything the Pump Lab learned? It will have to run the backfill again."))return;const d=await call("DELETE","/api/pumplab/data");if(d)loadLab(true);};
 
 window.NvxBZ={onPush(d){load();},onRadar(d){load();}};
 let init="screener";try{init=location.hash==="#golden"?"golden":localStorage.getItem("nvx-tab")||"screener";}catch{}

@@ -132,6 +132,7 @@ html[data-theme="light"] .gz-chip{background:#f4f5f8;border:1px solid #d1d7de;co
 html[data-theme="light"] .gz-chip.on{background:#171d28;color:#f0f2f6;border-color:#1e2736}
 html[data-theme="light"] .gz-chip.s-BUY{color:#118460}
 html[data-theme="light"] .gz-chip.s-BUY.on{background:#19c992;color:#edfaf6;border-color:#19c992}
+html[data-theme="light"] .gz-chip.s-DIP{color:#7c50ff}
 html[data-theme="light"] .gz-chip.s-LEG2{color:#007ab8}
 html[data-theme="light"] .gz-chip.s-EXTENDED{color:#ab6407}
 html[data-theme="light"] .gz-chip.s-AVOID{color:#ef002a}
@@ -142,6 +143,7 @@ html[data-theme="light"] .gz-nm{color:#515c6a}
 html[data-theme="light"] .gz-st small,html[data-theme="light"] .gz-table td small{color:#515c6a}
 html[data-theme="light"] .gz-badge{background:#e2e5eb;color:#121822}
 html[data-theme="light"] .gz-badge.s-BUY{color:#edfaf6}
+html[data-theme="light"] .gz-badge.s-DIP{background:#d8d4ed;color:#7e56ff}
 html[data-theme="light"] .gz-badge.s-LEG2{background:#d0e8f5;color:#007eae}
 html[data-theme="light"] .gz-badge.s-WATCH{background:#d1ddef;color:#1a69ff}
 html[data-theme="light"] .gz-badge.s-EXTENDED{background:#f6eee2;color:#ab6407}
@@ -158,6 +160,14 @@ html[data-theme="light"] .gz-guard b{color:#350f16}
 html[data-theme="light"] .gz-sub{color:#007eae}
 html[data-theme="light"] .gz-radar .gz-rd-warm{color:#515b6c}
 html[data-theme="light"] .gz-rd-set textarea{background:#fdfdfe;border:1px solid #d1d7de;color:#0e141e}
+html[data-theme="light"] .gz-pp small{color:#515b6c}
+html[data-theme="light"] .pp-hot{background:#faf5e5;color:#976f00}
+html[data-theme="light"] .pp-warm{background:#eaf5f0;color:#178552}
+html[data-theme="light"] .pp-cool{background:#eceef2;color:#515b6c}
+html[data-theme="light"] .gz-lab .gz-lab-prog small{color:#515b6c}
+html[data-theme="light"] .gz-lab-det summary{color:#2e3e55}
+html[data-theme="light"] .gz-sb small{color:#515b6c}
+html[data-theme="light"] .gz-why{color:#323c4b}
 
 /* ---- hand-written Day rules ---- */
 html[data-theme="light"]{color-scheme:light;--bg:#eef2f7;--panel:#ffffff;--panel2:#f4f7fb;--line:#d6dde8;--muted:#5b6a7f;--text:#101826;--blue:#2868f5}
