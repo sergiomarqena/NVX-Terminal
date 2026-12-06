@@ -81,12 +81,12 @@ const sgn=v=>(v>=0?"+":"")+v.toFixed(1)+"%";
 const WHY={
   volBuild:v=>"volume building: "+fmtX(v)+" its normal in the last hour",
   volSpike:v=>"a volume burst: biggest 15m bar "+fmtX(v)+" normal",
-  coil:v=>"tight range ("+v.toFixed(1)+"% in 8 h): coiled",
+  coil:v=>v<=6?"tight range ("+v.toFixed(1)+"% in 8 h): coiled":v>=25?"very volatile ("+v.toFixed(0)+"% range in 8 h)":"range "+v.toFixed(1)+"% in 8 h",
   rsi15:v=>"RSI 15m at "+v.toFixed(0),
   rsiTurn:v=>"RSI 15m turning "+(v>=0?"up":"down")+" ("+(v>=0?"+":"")+v.toFixed(0)+" in 1 h)",
   dropped:v=>"flushed "+v.toFixed(1)+"% in the last 6 h",
   recov:v=>"recovering "+sgn(v)+" off the low",
-  rel4h:v=>"stronger than BTC by "+sgn(v)+" (4 h)",
+  rel4h:v=>v>=0?"stronger than BTC by "+sgn(v)+" (4 h)":"weaker than BTC by "+Math.abs(v).toFixed(1)+"% (4 h)",
   chg24:v=>"24 h move "+sgn(v),
   posRange:v=>"price in the "+(v<.33?"lower":v>.66?"upper":"middle")+" part of its 24 h range"};
 
@@ -175,7 +175,7 @@ export function createPumpLab({app,coins,get,klines,alerts,watch,ready,logErr,is
   /* ---------- live scoring ---------- */
   async function scoreOne(symbol,btcF){
     const m=db.model;if(!m)return null;
-    const hit=scores.get(symbol);if(hit&&Date.now()-hit.at<90000)return hit;
+    const hit=scores.get(symbol);if(hit&&Date.now()-hit.at<150000)return hit;
     const r=await klines(symbol,"15m",260),cs=r.candles;if(!cs||cs.length<LOOK+10)return null;
     cs.pop();
     const k={t:[],h:[],l:[],c:[],q:[]};for(const x of cs){k.t.push(x[0]);k.h.push(x[2]);k.l.push(x[3]);k.c.push(x[4]);k.q.push(x[6]!==undefined&&x[6]>0?x[6]:x[5]*x[4]);}
@@ -188,7 +188,7 @@ export function createPumpLab({app,coins,get,klines,alerts,watch,ready,logErr,is
     if(!db.model)return{};
     const out={};let btcF=()=>null;
     try{const r=await klines("BTCUSDT","15m",260);const m=new Map(r.candles.map(x=>[x[0],x[4]]));btcF=t=>m.get(t)||null;}catch{}
-    for(const s of symbols.slice(0,30)){try{const o=await scoreOne(s,btcF);if(o)out[s]=o;}catch(e){/* keep going */}}
+    for(const s of symbols.slice(0,120)){try{const o=await scoreOne(s,btcF);if(o)out[s]=o;}catch(e){/* keep going */}}
     return out;
   }
   /* market-wide board: a rotating batch of liquid, non-big coins is scored every ~2.5 min (about 45 candle requests), so the page can list

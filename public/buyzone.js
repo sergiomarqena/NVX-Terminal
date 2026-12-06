@@ -72,7 +72,7 @@ function why(r){
 }
 /* how far a coin ran after it first became BEST BUY / 2nd Leg (price at that moment -> now, and the highest point since) */
 function sinceBuy(r){
-  const one=(label,at,p0,now,pk)=>'<div><small>'+label+' '+ago(Date.now()-at)+'</small><b class="'+(now>=0?"pos":"neg")+'">'+pct(now)+'</b>'+(pk!=null?' <small>high '+pct(pk)+'</small>':"")+'</div>';
+  const one=(label,at,p0,now,pk)=>'<div class="gz-sbi"><b class="'+(now>=0?"pos":"neg")+'">'+pct(now)+'</b><small>'+(pk!=null?'high '+pct(pk)+' · ':"")+label+' · '+ago(Date.now()-at)+'</small></div>';
   const parts=[];
   if(r.zoneAt)parts.push(one("✦ BEST BUY",r.zoneAt,r.zonePrice,r.sinceBuy,r.peakBuy));
   if(r.legAt)parts.push(one("🚀 2nd Leg",r.legAt,r.legPrice,r.sinceLeg,r.peakLeg));
@@ -256,7 +256,7 @@ function renderLab(){
   const prog=$("gz-lab-prog");prog.hidden=!run.running;
   if(run.running){$("gz-lab-bar").style.width=Math.round(run.done/Math.max(1,run.total)*100)+"%";$("gz-lab-ptxt").textContent="Backfilling "+run.done+" / "+run.total+" coins ("+(run.phase||"")+"). It runs slowly on purpose so the screener stays fast.";}
   $("gz-lab-run").disabled=!!run.running;
-  $("gz-lab-sub").textContent=run.running?"Learning from past pumps…":r&&r.ok?r.events+" pumps from "+r.coins+" coins studied · last run "+ago(Date.now()-LAB.lastRun):"Learns from public MEXC candles what coins looked like before they pumped · no API key";
+  $("gz-lab-sub").textContent=run.running?"Learning from past pumps…":r&&r.ok?r.events+" pumps found in "+r.coins+" coins · last run "+ago(Date.now()-LAB.lastRun):"Learns from public MEXC candles what coins looked like before they pumped · no API key";
   if(!r){el.innerHTML='<p class="g-empty gz-rd-warm">Not run yet. It starts by itself a few minutes after the screener has loaded, or press <b>Run backfill</b> (needs your PIN). It takes a few minutes.</p>';return;}
   if(!r.ok){el.innerHTML='<p class="g-empty gz-rd-warm">'+esc(r.reason||"Not enough data yet.")+'</p>';return;}
   const v=r.validation,top=v&&v.buckets[0];

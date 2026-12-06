@@ -168,6 +168,7 @@ html[data-theme="light"] .gz-lab .gz-lab-prog small{color:#515b6c}
 html[data-theme="light"] .gz-lab-det summary{color:#2e3e55}
 html[data-theme="light"] .gz-sb small{color:#515b6c}
 html[data-theme="light"] .gz-why{color:#323c4b}
+html[data-theme="light"] .gz-sbi+.gz-sbi{border-top:1px solid rgba(25,25,25,0.08)}
 
 /* ---- hand-written Day rules ---- */
 html[data-theme="light"]{color-scheme:light;--bg:#eef2f7;--panel:#ffffff;--panel2:#f4f7fb;--line:#d6dde8;--muted:#5b6a7f;--text:#101826;--blue:#2868f5}
