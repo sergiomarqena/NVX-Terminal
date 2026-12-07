@@ -32,7 +32,7 @@ function renderLogin(err,locked){
 function ruleLine(r){
   const cond=r.tf+" RSI "+(r.op==="above"?"↑ crosses above ":r.op==="below"?"↓ crosses below ":"crosses ")+r.level+" · "+(r.mode==="close"?"on bar close":"live")+(r.also&&r.also.length?"  AND  "+r.also.map(a=>a.tf+" RSI "+(a.op==="above"?"≥ ":"≤ ")+a.level).join("  AND  "):"");
   const parts=[SCOPE[r.scope]+(r.scope==="symbols"?" ("+r.symbols.slice(0,6).join(", ")+(r.symbols.length>6?"…":"")+")":"")+(r.minMcap?" · MCAP ≥ $"+short(r.minMcap):"")+(r.maxMcap?" · MCAP ≤ $"+short(r.maxMcap):""),r.minQuoteVolume?"24h trading volume ≥ $"+Number(r.minQuoteVolume).toLocaleString():null,
-    r.vol.on?"volume filter ON: closed "+r.vol.tf+" bar ≥ "+(r.vol.mult!==1?r.vol.mult+"× ":"")+"its "+r.vol.len+"-bar average":null,"cooldown "+r.cooldownMin+"m",
+    r.vol.on?"volume filter ON: closed "+r.vol.tf+" bar ≥ "+(r.vol.mult!==1?r.vol.mult+"× ":"")+"its "+r.vol.len+"-bar average":null,r.flow&&(r.flow.runOn||r.flow.dOn||r.flow.oiOn)?"flow: "+[r.flow.runOn?"volume above avg "+r.flow.run+"+ bars":null,r.flow.dOn?"delta ≥ "+r.flow.dmin+"%":null,r.flow.oiOn?"OI 1h ≥ "+r.flow.oimin+"%":null].filter(Boolean).join(", "):null,"cooldown "+r.cooldownMin+"m",
     [r.channels.telegram?"Telegram":null,r.channels.push?"notification":null,r.channels.whatsapp?"WhatsApp":null].filter(Boolean).join(" + ")||"in-page only"].filter(Boolean);
   return{cond,sub:parts.join(" · ")};}
 
@@ -47,7 +47,7 @@ function deliveryHtml(){
 
 const alsoRow=(a,i)=>'<div class="al-also" data-i="'+i+'"><select class="a-tf">'+opts(TFS,a.tf)+'</select><select class="a-op"><option value="above"'+(a.op==="above"?" selected":"")+'>RSI ≥</option><option value="below"'+(a.op==="below"?" selected":"")+'>RSI ≤</option></select><input class="a-lv" type="number" min="1" max="99" step="0.1" inputmode="decimal" value="'+a.level+'"><button type="button" class="btn a-x" title="Remove">×</button></div>';
 function formHtml(r){
-  r=r||{tf:"5m",op:"above",level:80,mode:"live",scope:"all",symbols:[],minQuoteVolume:100000,cooldownMin:30,vol:{on:false,tf:"5m",len:20,mult:1},channels:{telegram:true,push:true},golden:true,name:"",also:[],minMcap:0,maxMcap:0};
+  r=r||{tf:"5m",op:"above",level:80,mode:"live",scope:"all",symbols:[],minQuoteVolume:100000,cooldownMin:30,vol:{on:false,tf:"5m",len:20,mult:1},flow:{tf:"5m",len:20,runOn:false,run:3,dOn:false,dmin:10,oiOn:false,oimin:2},channels:{telegram:true,push:true},golden:true,name:"",also:[],minMcap:0,maxMcap:0};
   return '<form id="al-form" class="al-form" autocomplete="off"><h3>'+(editing?"Edit alert":draft?"New alert (copy)":"New alert")+'</h3>'+
   '<label>Name (optional)<input id="f-name" maxlength="40" placeholder="e.g. 5m pump scanner" value="'+esc(r.name&&r.name!==ruleDefaultName(r)?r.name:"")+'"></label>'+
   '<div class="al-grid"><label>RSI timeframe<select id="f-tf">'+opts(TFS,r.tf)+'</select></label>'+
@@ -63,6 +63,11 @@ function formHtml(r){
   '<div class="al-also-box"><div><b>Also require</b> <small>optional — every extra condition must be true at the moment the alert triggers</small></div><div id="f-also">'+(r.also||[]).map(alsoRow).join("")+'</div><button type="button" class="btn" id="f-also-add"'+((r.also||[]).length>=3?" hidden":"")+'>＋ Add condition</button></div>'+
   '<label class="al-check"><input type="checkbox" id="f-volon"'+(r.vol.on?" checked":"")+'> <span><b>Bar volume filter</b> <em class="al-hint">spike</em> — only alert when the last <em>closed</em> bar’s volume is above its own average (turn on to choose timeframe and strength)</span></label>'+
   '<div class="al-grid" id="f-vol-box"'+(r.vol.on?"":" hidden")+'><label>Volume timeframe<select id="f-voltf">'+opts(VTFS,r.vol.tf)+'</select></label><label>Average of last (bars)<input id="f-vollen" type="number" min="2" max="200" inputmode="numeric" value="'+r.vol.len+'"></label><label>Bar must be ≥ (× avg)<input id="f-volmult" type="number" min="0.1" max="20" step="0.1" inputmode="decimal" value="'+r.vol.mult+'"></label></div>'+
+  '<div class="al-also-box al-flow"><div><b>Volume flow &amp; OI</b> <small>optional — checked on closed bars at the moment the alert triggers; every ticked condition must hold</small></div>'+
+  '<div class="al-grid"><label>Timeframe<select id="f-fltf">'+opts(VTFS,(r.flow||{}).tf||"5m")+'</select></label><label>Average of last (bars)<input id="f-fllen" type="number" min="2" max="200" inputmode="numeric" value="'+((r.flow||{}).len||20)+'"></label></div>'+
+  '<label class="al-check"><input type="checkbox" id="f-flrun"'+((r.flow||{}).runOn?" checked":"")+'> <span>Volume above its own average for at least <input id="f-flrunn" class="al-mini" type="number" min="2" max="12" inputmode="numeric" value="'+((r.flow||{}).run||3)+'"> bars in a row</span></label>'+
+  '<label class="al-check"><input type="checkbox" id="f-fld"'+((r.flow||{}).dOn?" checked":"")+'> <span>Buyers ahead: estimated delta of the last 6 bars at least <input id="f-fldm" class="al-mini" type="number" min="-100" max="100" inputmode="numeric" value="'+((r.flow||{}).dmin??10)+'"> %</span></label>'+
+  '<label class="al-check"><input type="checkbox" id="f-floi"'+((r.flow||{}).oiOn?" checked":"")+'> <span>Futures open interest up at least <input id="f-floim" class="al-mini" type="number" min="-50" max="500" step="0.5" inputmode="decimal" value="'+((r.flow||{}).oimin??2)+'"> % in 1 h <em class="al-hint">needs a few hours of OI history</em></span></label></div>'+
   '<label class="al-check al-gold"><input type="checkbox" id="f-gold"'+(r.golden!==false?" checked":"")+'> <span><b>✦ Add to Golden Watchlist</b> — every coin this alert fires on is saved there with the time it was added</span></label>'+
   '<div class="al-checks"><span>Send to</span><label><input type="checkbox" id="f-tg"'+(r.channels.telegram?" checked":"")+'> Telegram</label><label><input type="checkbox" id="f-push"'+(r.channels.push?" checked":"")+'> Notification</label></div>'+
   '<div class="al-line"><button class="btn primary" id="f-save" type="submit">'+(editing?"Save changes":"Save alert")+'</button>'+(editing||draft?'<button type="button" class="btn" id="f-cancel">Cancel</button>':"")+"</div></form>";}
@@ -83,7 +88,7 @@ function paintAlso(list){$("f-also").innerHTML=list.map(alsoRow).join("");$("f-a
 function readForm(){
   const v=id=>$(id).value;
   return{name:v("f-name"),tf:v("f-tf"),op:v("f-op"),level:Number(v("f-level")),mode:v("f-mode"),scope:v("f-scope"),symbols:v("f-symbols"),minQuoteVolume:Number(v("f-minvol"))||0,cooldownMin:Number(v("f-cool"))||30,
-    vol:{on:$("f-volon").checked,tf:v("f-voltf"),len:Number(v("f-vollen"))||20,mult:Number(v("f-volmult"))||1},channels:{telegram:$("f-tg").checked,push:$("f-push").checked},golden:$("f-gold").checked,minMcap:Number(v("f-minmc"))||0,maxMcap:Number(v("f-maxmc"))||0,also:readAlso(),enabled:true};}
+    vol:{on:$("f-volon").checked,tf:v("f-voltf"),len:Number(v("f-vollen"))||20,mult:Number(v("f-volmult"))||1},flow:{tf:v("f-fltf"),len:Number(v("f-fllen"))||20,runOn:$("f-flrun").checked,run:Number(v("f-flrunn"))||3,dOn:$("f-fld").checked,dmin:Number(v("f-fldm")),oiOn:$("f-floi").checked,oimin:Number(v("f-floim"))},channels:{telegram:$("f-tg").checked,push:$("f-push").checked},golden:$("f-gold").checked,minMcap:Number(v("f-minmc"))||0,maxMcap:Number(v("f-maxmc"))||0,also:readAlso(),enabled:true};}
 
 function bind(){
   $("f-also-add").onclick=()=>{const l=readAlso();if(l.length<3){const tf=$("f-tf").value;l.push({tf:tf==="1h"?"4h":"1h",op:"above",level:60});paintAlso(l);}};

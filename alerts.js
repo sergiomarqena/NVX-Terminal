@@ -77,6 +77,7 @@ export function createAlerts(ctx){
       mode:b.mode==="close"?"close":"live",scope,symbols,minMcap:clamp(b.minMcap,0,1e13,0),maxMcap:clamp(b.maxMcap,0,1e13,0),
       also:(Array.isArray(b.also)?b.also:[]).slice(0,3).map(a=>({tf:String(a&&a.tf),op:a&&a.op==="below"?"below":"above",level:+Number(a&&a.level).toFixed(2)})).filter(a=>TF.includes(a.tf)&&a.level>0&&a.level<100),minQuoteVolume:clamp(b.minQuoteVolume,0,1e12,0),cooldownMin:Math.round(clamp(b.cooldownMin,1,1440,30)),
       vol:{on:!!v.on,tf:VOL_TFS.includes(v.tf)?v.tf:(VOL_TFS.includes(tf)?tf:"1h"),len:Math.round(clamp(v.len,2,200,20)),mult:+clamp(v.mult,.1,20,1).toFixed(2)},
+      flow:(f=>({tf:VOL_TFS.includes(f.tf)?f.tf:(VOL_TFS.includes(tf)?tf:"5m"),len:Math.round(clamp(f.len,2,200,20)),runOn:!!f.runOn,run:Math.round(clamp(f.run,2,12,3)),dOn:!!f.dOn,dmin:+clamp(f.dmin,-100,100,10).toFixed(1),oiOn:!!f.oiOn,oimin:+clamp(f.oimin,-50,500,2).toFixed(1)}))(b.flow||{}),
       channels:{telegram:b.channels?.telegram!==false,push:b.channels?.push!==false,whatsapp:!!b.channels?.whatsapp},golden:b.golden!==false,createdAt:Date.now()};
     if(r.maxMcap&&r.minMcap&&r.maxMcap<r.minMcap)throw Error("Max market cap must be larger than min market cap.");
     r.name=String(b.name||"").trim().slice(0,40)||describe(r);return r;
@@ -171,14 +172,28 @@ export function createAlerts(ctx){
     const bar=closed[closed.length-1],win=closed.slice(-v.len),avg=win.reduce((a,x)=>a+x[5],0)/v.len;
     return{ok:avg>0&&bar[5]>v.mult*avg,ratio:avg>0?bar[5]/avg:0,volume:bar[5],avg};
   }
+  /* volume flow checks (all must hold, on closed bars): volume above its own average for N bars in a row, estimated buy/sell delta of the last 6 bars, futures open-interest change over 1 h */
+  const flowOn=r=>!!(r.flow&&(r.flow.runOn||r.flow.dOn||r.flow.oiOn));
+  async function flowCheck(c,fl){
+    const info=[];
+    if(fl.oiOn){if(c.oi1h==null)return{ok:false,reason:"no OI history yet"};if(c.oi1h<fl.oimin)return{ok:false,reason:"OI 1h "+c.oi1h+"% under "+fl.oimin+"%"};info.push("OI 1h "+(c.oi1h>=0?"+":"")+c.oi1h+"%");}
+    if(fl.runOn||fl.dOn){
+      const rows=await limited(()=>klines(c.symbol,fl.tf,fl.len+16)),ms=TF_MS[fl.tf],now=Date.now(),k=rows.candles.filter(x=>x[0]+ms<=now),n=k.length;
+      if(n<fl.len+2)return{ok:false,reason:"not enough history"};
+      const sma=i=>{let s=0;for(let j=i-fl.len+1;j<=i;j++)s+=k[j][5];return s/fl.len;};
+      if(fl.runOn){let run=0;for(let i=n-1;i>=fl.len-1&&run<12;i--){if(k[i][5]>sma(i))run++;else break;}if(run<fl.run)return{ok:false,reason:"volume above its average for "+run+" bars, needs "+fl.run};info.push("volume above average "+run+" bars in a row");}
+      if(fl.dOn){let sv=0,sd=0;for(let i=Math.max(0,n-6);i<n;i++){const x=k[i],rg=x[2]-x[3],clv=rg>0?((x[4]-x[3])-(x[2]-x[4]))/rg:0;sv+=x[5];sd+=x[5]*clv;}const d=sv>0?sd/sv*100:0;if(d<fl.dmin)return{ok:false,reason:"buy/sell delta "+d.toFixed(0)+"% under "+fl.dmin+"%"};info.push("delta (est.) "+(d>=0?"+":"")+d.toFixed(0)+"%");}
+    }
+    return{ok:true,txt:info.join(" · ")};
+  }
   async function handleHits(r,found){
     const now=Date.now(),hits=[];
     const fresh=found.filter(h=>now-(cool.get(r.id+"|"+h.c.symbol)||0)>=r.cooldownMin*60000);
-    const checked=await Promise.all(fresh.map(async h=>{if(!r.vol.on)return h;try{const x=await volCheck(h.c.symbol,r.vol);if(!x.ok)return null;h.vol=x;return h;}catch(e){logErr(e);return null;}}));
+    const checked=await Promise.all(fresh.map(async h=>{if(!r.vol.on&&!flowOn(r))return h;try{if(r.vol.on){const x=await volCheck(h.c.symbol,r.vol);if(!x.ok)return null;h.vol=x;}if(flowOn(r)){const y=await flowCheck(h.c,r.flow);if(!y.ok)return null;h.flow=y;}return h;}catch(e){logErr(e);return null;}}));
     for(const h of checked)if(h){cool.set(r.id+"|"+h.c.symbol,Date.now());hits.push(h);}
     if(!hits.length)return;
     hits.sort((a,b)=>(b.c.quoteVolume||0)-(a.c.quoteVolume||0));
-    const items=hits.map(h=>({symbol:h.c.symbol,base:h.c.base,price:h.c.price,change24h:h.c.change24h,rsi:h.v,prev:h.p,dir:h.dir,tf:r.tf,level:r.level,volRatio:h.vol?+h.vol.ratio.toFixed(2):null,also:(h.also||[]).map(a=>({tf:a.tf,op:a.op,level:a.level,v:a.v}))}));
+    const items=hits.map(h=>({symbol:h.c.symbol,base:h.c.base,price:h.c.price,change24h:h.c.change24h,rsi:h.v,prev:h.p,dir:h.dir,tf:r.tf,level:r.level,volRatio:h.vol?+h.vol.ratio.toFixed(2):null,flow:h.flow?h.flow.txt:null,also:(h.also||[]).map(a=>({tf:a.tf,op:a.op,level:a.level,v:a.v}))}));
     for(const it of items.slice(0,40)){db.log.unshift({at:Date.now(),rule:r.name,...it});}
     db.log.length=Math.min(db.log.length,80);save();
     {const at=Date.now();for(const it of items)recordHit(it,r,at);}
@@ -191,7 +206,7 @@ export function createAlerts(ctx){
   }
   const dirWord=it=>it.dir==="up"?"↑":"↓";
   function oneText(r,it){return["🔔 NORDVEX · "+it.base+"/USDT",it.tf+" RSI "+dirWord(it)+" "+it.level+"  →  "+it.rsi.toFixed(1),"Price "+fmtPrice(it.price)+" · 24h "+(it.change24h>=0?"+":"")+(+it.change24h||0).toFixed(2)+"%",
-    ...(it.also||[]).map(a=>"Also ✓ "+a.tf+" RSI "+a.v.toFixed(1)+(a.op==="above"?" ≥ ":" ≤ ")+a.level),it.volRatio!=null?"Volume ✓ "+r.vol.tf+" bar "+it.volRatio.toFixed(2)+"× its "+r.vol.len+"-bar average":null,"Rule: "+r.name,SITE?SITE+"/?coin="+it.symbol:null].filter(Boolean).join("\n");}
+    ...(it.also||[]).map(a=>"Also ✓ "+a.tf+" RSI "+a.v.toFixed(1)+(a.op==="above"?" ≥ ":" ≤ ")+a.level),it.flow?"Flow ✓ "+it.flow:null,it.volRatio!=null?"Volume ✓ "+r.vol.tf+" bar "+it.volRatio.toFixed(2)+"× its "+r.vol.len+"-bar average":null,"Rule: "+r.name,SITE?SITE+"/?coin="+it.symbol:null].filter(Boolean).join("\n");}
   function digestText(r,items){return["🔔 NORDVEX · "+items.length+" coins · "+r.name,...items.slice(0,25).map(it=>"• "+it.base+"  "+it.rsi.toFixed(1)+" "+dirWord(it)+"  "+fmtPrice(it.price)+(it.volRatio!=null?"  vol "+it.volRatio.toFixed(1)+"×":"")),items.length>25?"+ "+(items.length-25)+" more":null,SITE||null].filter(Boolean).join("\n");}
   const onePush=(r,it)=>({title:"NORDVEX · "+it.base+"/USDT",body:it.tf+" RSI "+dirWord(it)+" "+it.level+" → "+it.rsi.toFixed(1)+" · "+fmtPrice(it.price)+(it.also&&it.also.length?" · "+it.also.map(a=>a.tf+" "+a.v.toFixed(0)).join(", "):"")+(it.volRatio!=null?" · vol "+it.volRatio.toFixed(1)+"× avg":""),tag:r.id+":"+it.symbol,url:"/?coin="+it.symbol});
   const digestPush=(r,items)=>({title:"NORDVEX · "+items.length+" coins · "+r.name,body:items.slice(0,6).map(it=>it.base+" "+it.rsi.toFixed(0)).join(", ")+(items.length>6?" +"+(items.length-6)+" more":""),tag:r.id+":digest",url:"/"});
@@ -239,6 +254,7 @@ export function createAlerts(ctx){
         else if(op!=="above"&&v<=r.level)note="RSI is "+rv(v)+", already below "+r.level+" (fires on a cross only).";
         else note="RSI "+tfLabel(r)+" is "+rv(v)+": it has not crossed "+r.level+" yet.";
       }
+      if(flowOn(r)){const f=r.flow,p=[];if(f.runOn)p.push("volume above its "+f.len+"-bar average for "+f.run+"+ "+f.tf+" bars in a row");if(f.dOn)p.push("buy/sell delta ≥ "+f.dmin+"%");if(f.oiOn)p.push("OI 1h ≥ "+f.oimin+"%"+(c.oi1h!=null?" (now "+c.oi1h+"%)":" (no OI history for this coin)"));note+=" Also needs: "+p.join(", ")+" at the moment of the cross.";}
       if(r.vol&&r.vol.on)note+=" Also needs a volume check ("+(r.vol.tf||"")+" bar above its average) to pass at the moment of the cross.";
       const hs=(db.hits[c.symbol]||[]).filter(h=>h.rule===r.name).slice(-3).map(h=>({t:h.t,p:h.p}));
       return{rule:r.name,tf:r.tf,level:r.level,op,enabled:!!r.enabled,rsi:rv(v),blocks,note,hits:hs};
