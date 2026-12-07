@@ -55,11 +55,12 @@ async function loadLab(force){
   try{const r=await fetch("/api/pumplab/scores",{cache:"no-store"});if(r.ok){PL=await r.json();if(D)renderTable(D.items||[]);if(RD)renderRadar();}}catch{}
 }
 /* Pump Potential cell: 0-100 = how much the moment looks like the moments before real pumps (learned by the Pump Lab) */
+function tagHtml(tags,n){return(tags||[]).slice(0,n||3).map(t=>'<span class="tg tg-'+(t.g===1?"up":t.g===0?"dn":"nu")+'">'+esc(t.t)+'</span>').join("");}
 function pp(sym){
   const it=PL&&PL.items&&PL.items[sym];
   if(!it)return'<td class="gz-pp muted" title="'+(PL&&!PL.hasModel?"Run the Pump Lab backfill first":"No score yet")+'">—</td>';
   const k=it.score>=90?"hot":it.score>=70?"warm":"cool",tip=(it.good.length?"Looks like pre-pump: "+it.good.join("; "):"Nothing stands out")+(it.bad.length?" · Against: "+it.bad.join("; "):"");
-  return'<td class="gz-pp" title="'+esc(tip)+'"><span class="pp pp-'+k+'">'+it.score+'</span><small>'+esc(it.good.slice(0,1).join(""))+'</small></td>';
+  return'<td class="gz-pp" title="'+esc(tip)+'"><span class="pp pp-'+k+'">'+it.score+'</span><div class="tgs">'+(it.tags&&it.tags.length?tagHtml(it.tags,3):'<small>'+esc(it.good.slice(0,1).join(""))+'</small>')+'</div></td>';
 }
 function why(r){
   const p=r.parts||{};
@@ -150,7 +151,7 @@ function renderRadar(){
   else el.innerHTML='<div class="g-scroll"><table class="g-table gz-table"><thead><tr><th>Coin</th><th>Detected</th><th>Move 10m</th><th>Volume</th><th title="Pump Lab score">Pump potential</th><th>At hit</th><th>Now</th><th>Since hit</th><th>After 15m · 1h · 4h</th><th></th></tr></thead><tbody>'+items.map(e=>{
     const fresh=Date.now()-e.at<20*60000,after=[["15m",e.o15],["1h",e.o1h],["4h",e.o4h]].map(([l,v])=>'<span class="'+(v==null?"muted":v>=0?"pos":"neg")+'">'+l+" "+(v==null?"…":pct(v))+'</span>').join(" ");
     return '<tr data-sym="'+esc(e.symbol)+'" class="gz-r'+(fresh?" gz-rd-new":"")+'"><td class="g-coin"><b>'+esc(e.base)+'</b>'+(e.name?'<small class="gz-nm">'+esc(e.name)+'</small>':"")+'</td>'+
-    '<td class="g-when"><b>'+hms(e.at)+'</b><small>'+ago(Date.now()-e.at)+'</small></td><td class="pos"><b>'+pct(e.move)+'</b></td><td>'+e.surge.toFixed(1)+'×</td>'+pp(e.symbol)+
+    '<td class="g-when"><b>'+hms(e.at)+'</b><small>'+ago(Date.now()-e.at)+'</small></td><td class="pos"><b>'+pct(e.move)+'</b>'+(e.kind==='burst'?' <small title="Volume burst: +'+pct(e.move)+' in 5 min">⚡ burst</small>':'')+'</td><td>'+e.surge.toFixed(1)+'×</td>'+pp(e.symbol)+
     '<td>'+px(e.price)+'</td><td><b>'+px(e.now)+'</b></td><td class="'+(e.since>=0?"pos":"neg")+'">'+pct(e.since)+'</td><td class="gz-after">'+after+'</td>'+
     '<td><button class="btn gz-rd-btn" type="button" data-gold="'+esc(e.symbol)+'">'+(window.NvxGolden&&NvxGolden.has(e.symbol)?"In Golden ✦":"+ Golden ✦")+'</button></td></tr>';}).join("")+'</tbody></table></div>';
   el.querySelectorAll("tr[data-sym]").forEach(tr=>tr.onclick=ev=>{if(ev.target.closest("[data-gold]"))return;if(typeof openDetail==="function")openDetail(tr.dataset.sym);});
@@ -161,12 +162,12 @@ function renderRadar(){
 function fillRadar(){
   if(!RD)return;const r=RD.settings;
   $("gz-rd-on").checked=!!r.enabled;$("gz-rd-tg").checked=!!r.telegram;$("gz-rd-move").value=r.movePct;$("gz-rd-vol").value=r.volMult;$("gz-rd-minv").value=r.minQuoteVolume;
-  $("gz-rd-cap").value=r.maxHourPct;$("gz-rd-cd").value=r.cooldownH;$("gz-rd-max").value=r.maxPerHour;$("gz-rd-big").checked=r.excludeBig!==false;$("gz-rd-mcap").value=Math.round((r.maxMcap||1.5e9)/1e6);$("gz-rd-excl").value=(r.excludeList||[]).join(" ");
+  $("gz-rd-cap").value=r.maxHourPct;$("gz-rd-cd").value=r.cooldownH;$("gz-rd-max").value=r.maxPerHour;$("gz-rd-big").checked=r.excludeBig!==false;$("gz-rd-burst").checked=r.burstOn!==false;$("gz-rd-bp").value=r.burstMovePct??1.5;$("gz-rd-bm").value=r.burstMult??8;$("gz-rd-mcap").value=Math.round((r.maxMcap||1.5e9)/1e6);$("gz-rd-excl").value=(r.excludeList||[]).join(" ");
   if(RD.bigList)$("gz-rd-biglist").textContent="Skips every coin whose market cap is above the limit below (BTC, ETH, TRX, DOGE, PEPE and the like). If a coin's market cap is unknown, a fixed list of "+RD.bigList.length+" major coins is used instead.";
 }
 $("gz-rd-cfg").onclick=()=>{const f=$("gz-rd-set");f.hidden=!f.hidden;if(!f.hidden)fillRadar();};
 $("gz-rd-save").onclick=async()=>{
-  const d=await call("PUT","/api/radar/settings",{enabled:$("gz-rd-on").checked,telegram:$("gz-rd-tg").checked,movePct:$("gz-rd-move").value,volMult:$("gz-rd-vol").value,minQuoteVolume:$("gz-rd-minv").value,maxHourPct:$("gz-rd-cap").value,cooldownH:$("gz-rd-cd").value,maxPerHour:$("gz-rd-max").value,excludeBig:$("gz-rd-big").checked,maxMcap:Number($("gz-rd-mcap").value)*1e6,excludeList:$("gz-rd-excl").value});
+  const d=await call("PUT","/api/radar/settings",{enabled:$("gz-rd-on").checked,telegram:$("gz-rd-tg").checked,movePct:$("gz-rd-move").value,volMult:$("gz-rd-vol").value,minQuoteVolume:$("gz-rd-minv").value,maxHourPct:$("gz-rd-cap").value,cooldownH:$("gz-rd-cd").value,maxPerHour:$("gz-rd-max").value,excludeBig:$("gz-rd-big").checked,maxMcap:Number($("gz-rd-mcap").value)*1e6,burstOn:$("gz-rd-burst").checked,burstMovePct:$("gz-rd-bp").value,burstMult:$("gz-rd-bm").value,excludeList:$("gz-rd-excl").value});
   if(d){$("gz-rd-msg").textContent="Saved ✓";setTimeout(()=>$("gz-rd-msg").textContent="",2500);await load();fillRadar();}
 };
 $("gz-rd-defaults").onclick=async()=>{if(!confirm("Reset the Early Pump Radar settings to the defaults?"))return;const d=await call("POST","/api/radar/settings/reset");if(d){await load();fillRadar();}};
@@ -267,6 +268,7 @@ function renderLab(){
       v.buckets.map(x=>'<tr><td class="g-coin"><b>'+esc(x.label)+'</b></td><td>'+x.share+'% <small>('+x.events+')</small></td><td>'+x.controlShare+'%</td><td><b class="'+(x.lift>=1.3?"pos":x.lift<0.8?"neg":"")+'">'+x.lift+'×</b></td><td>'+(x.rate==null?"—":x.rate+"%")+'</td></tr>').join("")+'</tbody></table></div>'+
       '<p class="gz-note">'+(strong?"<b>The score has a real edge on unseen data</b>: ":weak?"<b>Weak edge so far</b>, do not lean on the score: ":"<b>Some edge</b>: ")+'coins scoring 90+ were '+(top?top.lift:"—")+'× more likely to start a pump than a normal moment ('+v.testEvents+' test pumps, so treat it as a rough guide). It improves as more pumps are collected.</p>';
   }else html+='<p class="gz-note">Not enough pumps yet to test the score on unseen data. It will be validated automatically once more pumps are collected.</p>';
+  html+=sourcesHtml();
   html+='<details class="gz-lab-det"><summary>What pumps looked like before they started (vs normal)</summary><div class="g-scroll"><table class="g-table gz-stat"><thead><tr><th>Signal</th><th>Before pumps (median)</th><th>Normal (median)</th><th>Strongest zone</th><th>Lift</th></tr></thead><tbody>'+
     r.features.map(f=>{let bi=0;f.weights.forEach((w,i)=>{if(w>f.weights[bi])bi=i;});const bn=f.bins[bi];
       return'<tr><td class="g-coin"><b>'+esc(FNAME[f.name]||f.name)+'</b></td><td><b>'+nf(f.pumpMedian)+'</b></td><td>'+nf(f.normalMedian)+'</td><td>'+esc(binText(f.edges,bi))+'</td><td><b class="'+(bn.lift>=1.3?"pos":"")+'">'+bn.lift+'×</b></td></tr>';}).join("")+
@@ -285,20 +287,52 @@ function topHtml(){
   const it=TOP.items||[];
   if(!it.length)return'<p class="gz-note">🔭 <b>Highest Pump Potential right now</b>: scanning the market in batches, the list fills in a few minutes.</p>';
   return'<div class="gz-top"><p class="gz-note"><b>🔭 Highest Pump Potential right now</b> · '+TOP.scanned+' coins scored in the last 25 min · not a prediction, check the chart</p><div class="g-scroll"><table class="g-table gz-table"><thead><tr><th>Coin</th><th>Score</th><th>Why it stands out</th><th>Price</th><th>24h</th><th></th></tr></thead><tbody>'+
-    it.map(e=>'<tr data-sym="'+esc(e.symbol)+'" class="gz-r"><td class="g-coin"><b>'+esc(e.base)+'</b>'+(e.name?'<small class="gz-nm">'+esc(e.name)+'</small>':"")+'</td><td><span class="pp pp-'+(e.top1?"hot":e.score>=70?"warm":"cool")+'">'+e.score+'</span>'+(e.top1?' <small>top 1%</small>':"")+'</td><td class="gz-why">'+esc(e.good.slice(0,3).join(" · ")||"nothing stands out")+'</td><td>'+px(e.price)+'</td><td class="'+(e.chg24>=0?"pos":"neg")+'">'+pct(e.chg24)+'</td><td><button class="btn gz-rd-btn" type="button" data-gold="'+esc(e.symbol)+'">'+(window.NvxGolden&&NvxGolden.has(e.symbol)?"In Golden ✦":"+ Golden ✦")+'</button></td></tr>').join("")+'</tbody></table></div></div>';
+    it.map(e=>'<tr data-sym="'+esc(e.symbol)+'" class="gz-r"><td class="g-coin"><b>'+esc(e.base)+'</b>'+(e.name?'<small class="gz-nm">'+esc(e.name)+'</small>':"")+'</td><td><span class="pp pp-'+(e.top1?"hot":e.score>=70?"warm":"cool")+'">'+e.score+'</span>'+(e.top1?' <small>top 1%</small>':"")+'</td><td class="gz-why">'+esc(e.good.slice(0,3).join(" · ")||"nothing stands out")+'<div class="tgs">'+tagHtml(e.tags,5)+'</div></td><td>'+px(e.price)+'</td><td class="'+(e.chg24>=0?"pos":"neg")+'">'+pct(e.chg24)+'</td><td><button class="btn gz-rd-btn" type="button" data-gold="'+esc(e.symbol)+'">'+(window.NvxGolden&&NvxGolden.has(e.symbol)?"In Golden ✦":"+ Golden ✦")+'</button></td></tr>').join("")+'</tbody></table></div></div>';
+}
+/* what extra data the lab is collecting, and the forward test that decides whether it earns a place in the score */
+function sourcesHtml(){
+  if(!LAB)return"";
+  const d=LAB.delta||{},f=LAB.forward;const oi=LAB.oiCoins||0;
+  let h='<p class="gz-note"><b>Data collected for the next step:</b> volume vs its 20-bar average and an estimated delta are already part of the score. '+
+    'Real delta (taker buys minus sells from MEXC trades): '+(d.ok===true?'<b class="pos">working</b>':d.ok===false?'<b class="neg">not available</b> ('+esc(d.error||"unknown")+')':'not tried yet')+'. '+
+    'OI history: <b>'+oi+'</b> coins have a 1 h change. Live log: <b>'+(LAB.liveRows||0)+'</b> scored moments.</p>';
+  if(!f)return h;
+  if(!f.ok)return h+'<p class="gz-note">🧪 <b>Forward test</b> (does real delta / OI / volume trend really precede pumps on live data?) is collecting: '+f.done+' of '+f.need+' finished moments (each needs 4 h to finish).</p>';
+  h+='<div class="g-scroll"><table class="g-table gz-stat"><thead><tr><th>Forward test on live data ('+f.done+' moments, '+f.pumps+' pumps, '+f.base+'% base)</th><th>Pump rate when HIGH (top third)</th><th>Pump rate when LOW (bottom third)</th><th>Lift when high</th></tr></thead><tbody>'+
+    f.items.map(i=>'<tr><td class="g-coin"><b>'+esc(i.name)+'</b><small class="gz-nm">n='+i.n+'</small></td><td>'+i.topRate+'% <small>('+i.topN+')</small></td><td>'+i.botRate+'% <small>('+i.botN+')</small></td><td><b class="'+(i.lift>=1.3?"pos":i.lift<0.8?"neg":"")+'">'+(i.lift==null?"—":i.lift+"×")+'</b></td></tr>').join("")+'</tbody></table></div>'+
+    '<p class="gz-note">'+(f.estVsReal?'Estimated delta vs real delta agree with correlation <b>'+f.estVsReal.r+'</b> ('+f.estVsReal.n+' coins): '+(f.estVsReal.r>=.5?"the estimate is a decent stand-in.":"the estimate is a weak stand-in, real delta is the one to trust.")+' ':'')+'A lift above 1.3× on enough pumps means that signal earns a place in the score. Small samples are noisy.</p>';
+  return h;
 }
 function fillLab(){
   if(!LAB)return;const s=LAB.settings;
-  $("gz-lab-on").checked=s.enabled!==false;$("gz-lab-big").checked=s.excludeBig!==false;$("gz-lab-pump").value=s.pumpPct;$("gz-lab-win").value=s.windowH;$("gz-lab-bigp").value=s.bigPct;
+  $("gz-lab-on").checked=s.enabled!==false;$("gz-lab-big").checked=s.excludeBig!==false;$("gz-lab-fut").checked=s.futuresOnly!==false;$("gz-lab-pump").value=s.pumpPct;$("gz-lab-win").value=s.windowH;$("gz-lab-bigp").value=s.bigPct;
   $("gz-lab-minv").value=s.minQuoteVolume;$("gz-lab-max").value=s.maxCoins;$("gz-lab-pages").value=s.pages;$("gz-lab-ref").value=s.refreshH;
 }
 $("gz-lab-cfg").onclick=()=>{const f=$("gz-lab-set");f.hidden=!f.hidden;if(!f.hidden)fillLab();};
 $("gz-lab-run").onclick=async()=>{const d=await call("POST","/api/pumplab/run");if(d){note("Pump Lab started, it takes a few minutes");loadLab(true);}};
 $("gz-lab-save").onclick=async()=>{
-  const d=await call("PUT","/api/pumplab/settings",{enabled:$("gz-lab-on").checked,excludeBig:$("gz-lab-big").checked,pumpPct:$("gz-lab-pump").value,windowH:$("gz-lab-win").value,bigPct:$("gz-lab-bigp").value,minQuoteVolume:$("gz-lab-minv").value,maxCoins:$("gz-lab-max").value,pages:$("gz-lab-pages").value,refreshH:$("gz-lab-ref").value});
+  const d=await call("PUT","/api/pumplab/settings",{enabled:$("gz-lab-on").checked,excludeBig:$("gz-lab-big").checked,futuresOnly:$("gz-lab-fut").checked,pumpPct:$("gz-lab-pump").value,windowH:$("gz-lab-win").value,bigPct:$("gz-lab-bigp").value,minQuoteVolume:$("gz-lab-minv").value,maxCoins:$("gz-lab-max").value,pages:$("gz-lab-pages").value,refreshH:$("gz-lab-ref").value});
   if(d){$("gz-lab-msg").textContent="Saved ✓ (applies from the next backfill)";setTimeout(()=>$("gz-lab-msg").textContent="",3500);loadLab(true);}
 };
 $("gz-lab-reset").onclick=async()=>{if(!confirm("Forget everything the Pump Lab learned? It will have to run the backfill again."))return;const d=await call("DELETE","/api/pumplab/data");if(d)loadLab(true);};
+
+/* ---------- "Why wasn't this coin caught?" ---------- */
+function gateHtml(g){return'<li class="'+(g.ok?"ok":"no")+'"><span>'+(g.ok?"✓":"✗")+'</span><b>'+esc(g.name)+'</b><small>'+esc(g.detail||"")+'</small></li>';}
+async function runDiag(){
+  const q=$("gz-dg-q").value.trim(),out=$("gz-dg-out");if(!q)return;
+  out.innerHTML='<p class="g-empty">Checking…</p>';
+  try{
+    const r=await fetch("/api/diag?symbol="+encodeURIComponent(q),{cache:"no-store"}),d=await r.json();
+    if(!r.ok)throw Error(d.error||"Could not check");
+    if(!d.found){out.innerHTML='<p class="g-empty gz-rd-warm"><b>'+esc(d.symbol)+'</b> is not in the screener at all. '+esc(d.message||"")+(d.futuresContract?' It does have a MEXC futures contract, so it is a <b>futures-only coin</b>: the screener only follows spot pairs, so it can never alert on it.':'')+'</p>';return;}
+    const rs=Object.entries(d.rsis||{}).filter(([,v])=>v!=null).map(([k,v])=>k.toUpperCase()+" "+v.toFixed(0)).join(" · ");
+    let h='<p class="gz-note"><b>'+esc(d.base)+'</b> · price '+px(d.price)+' · 24h volume $'+Math.round(d.volume/1000)+'K · '+(d.hasFutures?"has futures":"spot only")+(d.mcap?' · mcap $'+Math.round(d.mcap/1e6)+'M':'')+(d.oi1h!=null?' · OI 1h '+(d.oi1h>=0?"+":"")+d.oi1h+'%':'')+'<br>RSI now: '+esc(rs)+'<br>'+(d.golden?'On the Golden list (alerted '+d.golden.count+'×).':'Not on the Golden list.')+(d.hits&&d.hits.length?' Recent alerts: '+d.hits.map(x=>clock(x.t)).join(", ")+'.':' No alert has fired on it recently.')+'</p>';
+    h+='<h3 class="gz-dg-h">Your alerts</h3>'+(d.alerts.length?d.alerts.map(a=>'<div class="gz-dg-rule"><b>'+esc(a.rule)+'</b> <small>'+esc(String(a.tf).toUpperCase())+' RSI '+esc(a.op)+' '+a.level+'</small>'+(a.blocks.length?'<ul class="gz-dg">'+a.blocks.map(x=>'<li class="no"><span>✗</span><b>'+esc(x)+'</b></li>').join("")+'</ul>':'<ul class="gz-dg"><li class="ok"><span>✓</span><b>Coin passes this alert\'s filters</b></li></ul>')+'<small class="gz-dg-note">'+esc(a.note||"")+'</small></div>').join(""):'<p class="muted">No alerts are set up.</p>');
+    h+='<h3 class="gz-dg-h">Early Pump Radar</h3><ul class="gz-dg">'+d.radar.gates.map(gateHtml).join("")+'</ul>';
+    out.innerHTML=h;
+  }catch(e){out.innerHTML='<p class="g-empty gz-rd-warm">'+esc(e.message)+'</p>';}
+}
+$("gz-dg-go").onclick=runDiag;$("gz-dg-q").addEventListener("keydown",e=>{if(e.key==="Enter")runDiag();});
 
 window.NvxBZ={onPush(d){load();},onRadar(d){load();}};
 let init="screener";try{init=location.hash==="#golden"?"golden":localStorage.getItem("nvx-tab")||"screener";}catch{}

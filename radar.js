@@ -9,7 +9,7 @@ import path from "node:path";
 const MIN=60000,H=3600000,KEEP=400,SAMPLE_MS=14000,MAXS=310,WARM_MIN=15;
 /* "big coins" preset the radar can skip: majors, large caps, memes everyone knows, stablecoins and wrapped assets */
 export const BIG="BTC ETH BNB SOL XRP ADA DOGE TRX TON AVAX LINK DOT POL MATIC LTC BCH SHIB PEPE XLM ATOM UNI NEAR ETC FIL APT ARB OP HBAR ICP INJ SUI AAVE ALGO VET XMR CRO TAO RENDER RNDR FET WIF BONK FLOKI TIA SEI IMX GRT MKR LDO STX THETA FTM S RUNE EGLD XTZ EOS KAS TRUMP WLD JUP ENA PENDLE ONDO PYTH JTO STRK XAUT PAXG USDC USDT FDUSD TUSD DAI USDE USD1 USDD WBTC WETH STETH WSTETH CBBTC".split(" ");
-const DEF={enabled:true,telegram:false,movePct:2,volMult:3,minQuoteVolume:300000,maxHourPct:15,cooldownH:6,excludeBig:true,maxMcap:1500000000,excludeList:[],maxPerHour:6};
+const DEF={enabled:true,telegram:false,movePct:2,volMult:3,minQuoteVolume:300000,maxHourPct:15,cooldownH:6,excludeBig:true,maxMcap:1500000000,excludeList:[],maxPerHour:6,burstOn:true,burstMult:8,burstMovePct:1.5};
 const clamp=(v,a,b,d)=>{v=Number(v);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d;};
 const r1=x=>x==null||!Number.isFinite(x)?null:Math.round(x*10)/10;
 const r2=x=>x==null||!Number.isFinite(x)?null:Math.round(x*100)/100;
@@ -29,7 +29,6 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
       fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(HFILE+".tmp",JSON.stringify({savedAt:Date.now(),h}));fs.renameSync(HFILE+".tmp",HFILE);}catch(e){if(!sync)logErr(e);}
   }
   setInterval(()=>flushHist(false),4*MIN).unref?.();
-  for(const sig of["SIGTERM","SIGINT"])process.once(sig,()=>{flushHist(true);process.exit(0);});
   let saveT=null,view={items:[],at:0},firstAt=0,sent=[];
   const bigSet=new Set(BIG);
   /* "big coin" = market cap above the limit (circulating supply x live price). Coins whose market cap is unknown fall back to the fixed big-coin list. */
@@ -41,22 +40,55 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
   /* value at (or just after) `ms` ago; null when we do not have history that far back */
   const at=(h,key,ago,now)=>{const target=now-ago;for(let i=0;i<h.t.length;i++)if(h.t[i]>=target)return h.t[0]>target+SAMPLE_MS*2?null:h[key][i];return null;};
 
-  function detect(c,h,now){
-    const s=S(),n=h.t.length;if(n<4)return null;
-    const age=(now-h.t[0])/MIN;if(age<WARM_MIN)return null;
-    const p=c.price,p5=at(h,"p",5*MIN,now),p10=at(h,"p",10*MIN,now);if(!(p>0)||!(p5>0)||!(p10>0))return null;
-    const move=(p/p10-1)*100;if(move<s.movePct||p<=p5)return null;
+  /* the numbers behind a hit (also used by the "why wasn't this coin caught?" checker); fails with a plain reason */
+  function measure(c,h,now){
+    const n=h?h.t.length:0;if(n<4)return{why:"not enough samples yet"};
+    const age=(now-h.t[0])/MIN;if(age<WARM_MIN)return{why:"radar is still warming up ("+Math.floor(age)+" of "+WARM_MIN+" min of history)"};
+    const p=c.price,p5=at(h,"p",5*MIN,now),p10=at(h,"p",10*MIN,now);if(!(p>0)||!(p5>0)||!(p10>0))return{why:"no price 5 / 10 minutes ago"};
+    const move=(p/p10-1)*100,move5=(p/p5-1)*100;
     /* the quiet stretch before the move (35 -> 10 min ago, or as far back as we have) */
     let hi=0,lo=Infinity;for(let i=0;i<n;i++){const a=now-h.t[i];if(a>=10*MIN&&a<=35*MIN){hi=Math.max(hi,h.p[i]);lo=Math.min(lo,h.p[i]);}}
-    if(!(hi>0)||(hi/lo-1)*100>5)return null;
-    const p60=(now-h.t[0]>62*MIN?at(h,"p",60*MIN,now):null)??h.p[0],hour=(p/p60-1)*100;if(hour>s.maxHourPct)return null;
+    const range=hi>0?(hi/lo-1)*100:null;
+    const p60=(now-h.t[0]>62*MIN?at(h,"p",60*MIN,now):null)??h.p[0],hour=(p/p60-1)*100;
     /* volume per minute: last 5 min against the stretch before it */
-    const q=c.quoteVolume||0,q5=at(h,"q",5*MIN,now),long=now-h.t[0]>37*MIN,q35=(long?at(h,"q",35*MIN,now):null)??h.q[0];if(!(q5>=0))return null;
-    const baseMin=((long?35*MIN:now-h.t[0])-5*MIN)/MIN;if(baseMin<10)return null;
-    const recent=Math.max(0,(q-q5)/5),base=Math.max(0,(q5-q35)/baseMin,q/1440*.3);if(!(base>0))return null;
-    const surge=recent/base;if(surge<s.volMult)return null;
-    const r15=calc(c,"15m");if(r15!=null&&r15>78)return null;
-    return{move,surge,hour,r15,p5};
+    const q=c.quoteVolume||0,q5=at(h,"q",5*MIN,now),long=now-h.t[0]>37*MIN,q35=(long?at(h,"q",35*MIN,now):null)??h.q[0];
+    let surge=null;
+    if(q5>=0){const baseMin=((long?35*MIN:now-h.t[0])-5*MIN)/MIN;if(baseMin>=10){const recent=Math.max(0,(q-q5)/5),base=Math.max(0,(q5-q35)/baseMin,q/1440*.3);if(base>0)surge=recent/base;}}
+    return{move,move5,range,hour,surge,rising:p>p5,r15:calc(c,"15m"),p5};
+  }
+  function detect(c,h,now){
+    const s=S(),m=measure(c,h,now);if(m.why)return null;
+    if(!m.rising||m.range==null||m.range>5||m.hour>s.maxHourPct||m.surge==null)return null;
+    if(m.r15!=null&&m.r15>78)return null;
+    let kind=null;
+    if(m.move>=s.movePct&&m.surge>=s.volMult)kind="move";
+    else if(s.burstOn&&m.move5>=s.burstMovePct&&m.surge>=s.burstMult)kind="burst";   // a huge volume candle out of a dead-quiet base, even before +2% in 10 min
+    if(!kind)return null;
+    return{kind,move:kind==="burst"?m.move5:m.move,surge:m.surge,hour:m.hour,r15:m.r15,p5:m.p5};
+  }
+  /* why a coin did / did not get flagged: every gate with its value */
+  function explain(c){
+    const s=S(),now=Date.now(),b=String(c.base||"").toUpperCase(),gates=[];
+    const add=(ok,name,detail)=>gates.push({ok,name,detail});
+    add(s.enabled,"Radar switched on",s.enabled?"yes":"the radar is off in its settings");
+    const big=s.excludeBig&&isBig(c,s);add(!big,"Not a big coin",big?("skipped: market cap "+(c.mcap>0?"$"+Math.round(c.mcap/1e6)+"M":"unknown (fixed big-coin list)")+" is above your limit of $"+Math.round(s.maxMcap/1e6)+"M"):"market cap "+(c.mcap>0?"$"+Math.round(c.mcap/1e6)+"M":"unknown")+", under the limit");
+    const ex=(s.excludeList||[]).includes(b);add(!ex,"Not on your exclude list",ex?"it is on the list":"no");
+    add((c.quoteVolume||0)>=s.minQuoteVolume,"24h volume above the minimum","$"+Math.round((c.quoteVolume||0)/1000)+"K vs minimum $"+Math.round(s.minQuoteVolume/1000)+"K");
+    let fo=false;try{fo=!!alerts.settings().futuresOnly;}catch{}
+    add(!(fo&&!c.hasFutures),"Passes the Futures only switch",fo?(c.hasFutures?"Futures only is ON and this coin has futures":"Futures only is ON and this coin has NO futures contract"):"Futures only is off");
+    const m=measure(c,hist.get(c.symbol),now);
+    if(m.why){add(false,"Enough history",m.why);}
+    else{
+      add(m.range!=null&&m.range<=5,"Quiet before the move (range 35 to 10 min ago at most 5%)",m.range==null?"no history in that window":m.range.toFixed(1)+"%");
+      add(m.rising,"Price rising over the last 5 min",m.move5.toFixed(2)+"% in 5 min");
+      add(m.move>=s.movePct,"Move over 10 min at least "+s.movePct+"%",m.move.toFixed(2)+"%");
+      add(m.surge!=null&&m.surge>=s.volMult,"Volume per minute at least "+s.volMult+"× normal",m.surge==null?"unknown":m.surge.toFixed(1)+"×");
+      if(s.burstOn)add(m.move5>=s.burstMovePct&&m.surge!=null&&m.surge>=s.burstMult,"Or: burst (+"+s.burstMovePct+"% in 5 min with volume "+s.burstMult+"× normal)",m.move5.toFixed(2)+"% / "+(m.surge==null?"?":m.surge.toFixed(1)+"×"));
+      add(m.hour<=s.maxHourPct,"Not already up more than "+s.maxHourPct+"% in the last hour",m.hour.toFixed(1)+"%");
+      add(!(m.r15!=null&&m.r15>78),"RSI 15m not already above 78",m.r15==null?"n/a":m.r15.toFixed(0));
+    }
+    const ev=db.events.filter(e=>e.symbol===c.symbol).slice(-3).map(e=>({at:e.at,price:e.price,move:e.move,kind:e.kind||"move"}));
+    return{gates,hits:ev};
   }
 
   function evaluate(){
@@ -72,7 +104,7 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
       if((c.quoteVolume||0)<s.minQuoteVolume||(futOnly&&!c.hasFutures))continue;
       const d=detect(c,h,now);if(!d)continue;
       if(db.events.some(e=>e.symbol===c.symbol&&now-e.at<s.cooldownH*H))continue;
-      const ev={id:c.symbol+"|"+now,symbol:c.symbol,base:c.base,name:c.mcapName||null,at:now,price:c.price,move:r2(d.move),surge:r1(d.surge),hour:r1(d.hour),r15:r1(d.r15),qv:Math.round(c.quoteVolume||0),peak:0};
+      const ev={id:c.symbol+"|"+now,symbol:c.symbol,base:c.base,name:c.mcapName||null,at:now,kind:d.kind,price:c.price,move:r2(d.move),surge:r1(d.surge),hour:r1(d.hour),r15:r1(d.r15),qv:Math.round(c.quoteVolume||0),peak:0};
       db.events.push(ev);dirty=true;notify(ev);
       try{broadcast("radar",{id:ev.id,symbol:ev.symbol,base:ev.base,move:ev.move,surge:ev.surge});}catch{}
     }
@@ -97,7 +129,7 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
     if(cap>0&&sent.length>=cap){e.muted=true;return;}                                  // hourly Telegram cap reached: still listed on the page, no message
     sent.push(now);
     const f=x=>{const v=sig(x);return v==null?"—":String(v);};
-    const lines=["🛰 EARLY PUMP · "+e.base,"+"+e.move.toFixed(1)+"% in 10 min · volume "+e.surge.toFixed(1)+"× its normal rate","Price "+f(e.price)+" · up "+e.hour.toFixed(1)+"% in the last hour"+(e.r15!=null?" · RSI 15m "+e.r15.toFixed(0):""),
+    const lines=[(e.kind==="burst"?"⚡ VOLUME BURST · ":"🛰 EARLY PUMP · ")+e.base,"+"+e.move.toFixed(1)+"% in "+(e.kind==="burst"?"5":"10")+" min · volume "+e.surge.toFixed(1)+"× its normal rate","Price "+f(e.price)+" · up "+e.hour.toFixed(1)+"% in the last hour"+(e.r15!=null?" · RSI 15m "+e.r15.toFixed(0):""),
       "Early flag only: it may still fade. Check the chart, use a stop. Not financial advice."];
     alerts.sendTelegram(lines.join("\n")).catch(x=>logErr(x));
   }
@@ -118,11 +150,12 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
     s.cooldownH=clamp(b.cooldownH??s.cooldownH,.5,48,DEF.cooldownH);
     if("excludeBig" in b)s.excludeBig=!!b.excludeBig;
     s.maxMcap=clamp(b.maxMcap??s.maxMcap,1e7,1e12,DEF.maxMcap);
+    if("burstOn" in b)s.burstOn=!!b.burstOn;s.burstMult=clamp(b.burstMult??s.burstMult,2,50,DEF.burstMult);s.burstMovePct=clamp(b.burstMovePct??s.burstMovePct,.5,10,DEF.burstMovePct);
     if("excludeList" in b){const raw=Array.isArray(b.excludeList)?b.excludeList:String(b.excludeList||"").split(/[\s,;]+/);s.excludeList=[...new Set(raw.map(x=>String(x).toUpperCase().replace(/USDT$/,"").replace(/[^A-Z0-9]/g,"")).filter(Boolean))].slice(0,200);}
     s.maxPerHour=Math.round(clamp(b.maxPerHour??s.maxPerHour,0,60,DEF.maxPerHour));
     save();res.json({ok:true,settings:s});});
   app.post("/api/radar/settings/reset",alerts.auth,(_q,res)=>{db.settings={...DEF};save();res.json({ok:true,settings:db.settings});});
   app.delete("/api/radar/log",alerts.auth,(_q,res)=>{db.events=[];view={items:[],at:Date.now()};save();res.json({ok:true});});
 
-  return{evaluate,settings:S,isBig,symbols:()=>view.items.slice(0,20).map(e=>e.symbol)};
+  return{evaluate,explain,flush:()=>flushHist(true),settings:S,isBig,symbols:()=>view.items.slice(0,20).map(e=>e.symbol)};
 }

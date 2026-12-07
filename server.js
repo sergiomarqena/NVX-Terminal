@@ -64,7 +64,7 @@ function derive(c){for(const[tf,src]of[["12h","4h"],["2d","1d"],["3d","1d"]]){co
    when a candle period has rolled over, a synthetic candle is opened until the real one is fetched. */
 function applyTick(c,now){const p=c.price;if(!(p>0))return;for(const tf of LOAD_ORDER){const f=c.frames[tf];if(!f||!f.closes.length)continue;const n=f.times.length,last=f.times[n-1],ms=TF_MS[tf];if(now>=last+ms){const steps=Math.floor((now-last)/ms);f.synth=(f.synth||0)+steps;f.times.push(last+steps*ms);f.closes.push(p);if(f.times.length>MAXC){f.times.shift();f.closes.shift();}}else f.closes[n-1]=p;}derive(c);}
 function detectDivergence(c){const a=c.frames["4h"]?.closes||[];if(a.length<50)return"NONE";const x=a.slice(-50),rv=x.map((_,i)=>rsi(x.slice(0,i+1))),p=[];for(let i=5;i<x.length-5;i++){const w=x.slice(i-5,i+6);if(x[i]===Math.max(...w))p.push({price:x[i],rsi:rv[i],type:"H"});if(x[i]===Math.min(...w))p.push({price:x[i],rsi:rv[i],type:"L"});}const hi=p.filter(z=>z.type==="H"&&z.rsi!=null),lo=p.filter(z=>z.type==="L"&&z.rsi!=null);if(hi.length>1){const a=hi.at(-2),b=hi.at(-1);if(b.price>a.price&&b.rsi<a.rsi)return"BEARISH";}if(lo.length>1){const a=lo.at(-2),b=lo.at(-1);if(b.price<a.price&&b.rsi>a.rsi)return"BULLISH";}return"NONE";}
-function snapshot(c){const rsis={};for(const tf of TF)rsis[tf]=calc(c,tf);const vals=Object.values(rsis).filter(Number.isFinite),avg=vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:null,up=["15m","1h","4h"].every(t=>rsis[t]!=null&&rsis[t]>50),down=["15m","1h","4h"].every(t=>rsis[t]!=null&&rsis[t]<50),h=c.frames["1h"]?.closes||[],change1h=h.length>1&&h[h.length-2]!==0?(h[h.length-1]-h[h.length-2])/h[h.length-2]*100:null;return{symbol:c.symbol,base:c.base,price:c.price,change24h:c.change24h,change1h,quoteVolume:c.quoteVolume,openInterest:c.openInterest||null,oiRank:c.oiRank||null,hasFutures:!!c.hasFutures,mcap:c.mcap||null,mcapRank:c.mcapRank||null,name:c.mcapName||null,rsis,averageRsi:round(avg),zone:zone(rsis["4h"]),confluence:up?"BULLISH":down?"BEARISH":"MIXED",divergence:c.divergence||"NONE",updatedAt:c.updatedAt||0};}
+function snapshot(c){const rsis={};for(const tf of TF)rsis[tf]=calc(c,tf);const vals=Object.values(rsis).filter(Number.isFinite),avg=vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:null,up=["15m","1h","4h"].every(t=>rsis[t]!=null&&rsis[t]>50),down=["15m","1h","4h"].every(t=>rsis[t]!=null&&rsis[t]<50),h=c.frames["1h"]?.closes||[],change1h=h.length>1&&h[h.length-2]!==0?(h[h.length-1]-h[h.length-2])/h[h.length-2]*100:null;return{symbol:c.symbol,base:c.base,price:c.price,change24h:c.change24h,change1h,quoteVolume:c.quoteVolume,openInterest:c.openInterest||null,oiRank:c.oiRank||null,oi1h:c.oi1h??null,oi4h:c.oi4h??null,hasFutures:!!c.hasFutures,mcap:c.mcap||null,mcapRank:c.mcapRank||null,name:c.mcapName||null,rsis,averageRsi:round(avg),zone:zone(rsis["4h"]),confluence:up?"BULLISH":down?"BEARISH":"MIXED",divergence:c.divergence||"NONE",updatedAt:c.updatedAt||0};}
 function broadcast(type,data){if(!clients.size)return;const msg=JSON.stringify({type,data,at:Date.now()});for(const ws of clients)if(ws.readyState===WebSocket.OPEN)ws.send(msg);}
 /* live broadcasts only carry coins whose snapshot changed since the last broadcast (a new connection gets the full list) */
 const lastSent=new Map();
@@ -132,6 +132,26 @@ async function refreshTickers(){
 /* ---- MEXC futures open interest ------------------------------------------------------------- */
 async function futGet(path){const r=await fetch(FUT+path,{headers:{"user-agent":"NORDVEX-RSI-Screener/2.0"},signal:AbortSignal.timeout(15000)});if(!r.ok)throw new Error("MEXC futures HTTP "+r.status+" "+path);const d=await r.json();if(d.success===false||(d.code!==undefined&&d.code!==0&&d.code!==200))throw new Error("MEXC futures "+d.code+": "+(d.message||"request failed"));return d.data;}
 async function refreshContracts(){const rows=await futGet("/api/v1/contract/detail"),arr=Array.isArray(rows)?rows:rows?[rows]:[],next=new Map();for(const r of arr){if(r.quoteCoin&&r.quoteCoin!=="USDT")continue;if(r.state!==undefined&&Number(r.state)!==0)continue;if(num(r.contractSize)>0)next.set(r.symbol,num(r.contractSize));}contractMeta=next;}
+/* open-interest history: a snapshot of every coin's OI every 5 min (kept 48 h, saved to oi-hist.json at 15 min resolution), so "OI change in 1 h / 4 h"
+   can be shown and the Pump Lab can test it going forward. oi1h / oi4h = % change, null until there is enough history. */
+const OI_STEP=5*60000,OI_KEEP=48*3600000,OI_FILE=DATA_DIR+"/oi-hist.json",oiHist=new Map();let oiLast=0,oiSaved=0;
+try{const d=JSON.parse(fs.readFileSync(OI_FILE,"utf8"));if(d&&d.h&&Date.now()-d.savedAt<12*3600000)for(const[k,v]of Object.entries(d.h))if(v&&v.t&&v.t.length&&v.t.length===v.v.length)oiHist.set(k,v);}catch{}
+function oiAgo(h,now,ago){const target=now-ago;let best=-1;for(let i=h.t.length-1;i>=0;i--){if(h.t[i]<=target){best=i;break;}}if(best<0||target-h.t[best]>ago*.35)return null;return h.v[best];}
+function recordOI(){
+  const now=Date.now(),take=now-oiLast>=OI_STEP-15000;if(take)oiLast=now;
+  for(const c of state.coins.values()){
+    if(!(c.openInterest>0)){c.oi1h=c.oi4h=null;continue;}
+    let h=oiHist.get(c.symbol);if(!h){h={t:[],v:[]};oiHist.set(c.symbol,h);}
+    if(take){h.t.push(now);h.v.push(Math.round(c.openInterest));const cut=now-OI_KEEP;while(h.t.length&&h.t[0]<cut){h.t.shift();h.v.shift();}}
+    const a=oiAgo(h,now,3600000),b=oiAgo(h,now,4*3600000);
+    c.oi1h=a>0?Math.round((c.openInterest/a-1)*1000)/10:null;c.oi4h=b>0?Math.round((c.openInterest/b-1)*1000)/10:null;
+  }
+  if(now-oiSaved>10*60000){oiSaved=now;saveOI();}
+}
+function saveOI(){
+  try{const h={};for(const[k,v]of oiHist){if(!state.coins.has(k)||v.t.length<2)continue;const t=[],x=[];let last=0;for(let i=0;i<v.t.length;i++)if(v.t[i]-last>=14*60000||i===v.t.length-1){t.push(v.t[i]);x.push(v.v[i]);last=v.t[i];}h[k]={t,v:x};}
+    fs.mkdirSync(DATA_DIR,{recursive:true});fs.writeFileSync(OI_FILE+".tmp",JSON.stringify({savedAt:Date.now(),h}));fs.renameSync(OI_FILE+".tmp",OI_FILE);}catch{}
+}
 /* open interest (USD) = contracts held x contract size x fair price */
 async function refreshOI(){
   if(!contractMeta.size)await refreshContracts();
@@ -140,7 +160,7 @@ async function refreshOI(){
   let matched=0;
   for(const r of arr){const sym=String(r.symbol||"");if(!sym.endsWith("_USDT"))continue;const c=state.coins.get(sym.replace("_","")),size=contractMeta.get(sym);if(!c||!size)continue;const oi=num(r.holdVol)*size*(num(r.fairPrice)||num(r.lastPrice)||c.price);if(oi>0){c.openInterest=oi;matched++;}}
   [...state.coins.values()].filter(c=>c.openInterest).sort((a,b)=>b.openInterest-a.openInterest).forEach((c,i)=>{c.oiRank=i+1;});
-  state.oi={contracts:arr.length,matched,updatedAt:Date.now()};dirty=true;}
+  state.oi={contracts:arr.length,matched,updatedAt:Date.now()};recordOI();dirty=true;}
 
 /* ---- candle scheduler ----------------------------------------------------------------------- */
 function eligible(){return true;}
@@ -176,6 +196,16 @@ function updateStatus(){const p=state.progress,fourH=[...state.coins.values()].f
   state.status=p.total&&p.loaded>=p.total?"LIVE · REAL-TIME":fourH>=0.9?"LIVE · BACKFILL "+p.percent+"%":"LOADING RSI HISTORY "+p.percent+"%";}
 
 /* ---- HTTP API ------------------------------------------------------------------------------- */
+/* "why wasn't this coin caught?": every gate of the alerts and the radar for one coin, with the live numbers (read-only) */
+app.get("/api/diag",(req,res)=>{
+  const q=String(req.query.symbol||"").toUpperCase().replace(/[^A-Z0-9]/g,"");if(!q)return res.status(400).json({error:"Type a coin symbol."});
+  const sym=q.endsWith("USDT")?q:q+"USDT",c=state.coins.get(sym);
+  if(!c)return res.json({symbol:sym,found:false,futuresContract:contractMeta.has(sym.replace(/USDT$/,"_USDT")),message:"This coin is not in the screener's list (it follows the MEXC spot market).",});
+  const gold=alerts.golden().find(g=>g.symbol===sym);
+  const snap=snapshot(c);
+  res.json({symbol:sym,found:true,base:c.base,price:c.price,volume:c.quoteVolume||0,mcap:c.mcap||null,hasFutures:!!c.hasFutures,oi1h:c.oi1h??null,oi4h:c.oi4h??null,rsis:snap.rsis,
+    golden:gold?{addedAt:gold.addedAt,count:gold.count||1}:null,hits:alerts.hitsOf(sym).slice(-8),alerts:alerts.explain(c),radar:radar.explain(c),warm:state.status});
+});
 app.get("/api/health",(_q,res)=>res.json({ok:true,service:"NORDVEX RSI Screener",status:state.status,coins:state.coins.size,listed:state.universe.length,liveMarkets:state.liveMarkets,progress:state.progress,openInterest:state.oi,newListings:newListings.slice(-5),rateLimit:{weightPerSecond:RATE,backoffSeconds:Math.max(0,Math.ceil((backoffUntil-Date.now())/1000))},refresh:"ticker every 15s drives live RSI; candles re-fetched on close (exact 1m/5m candles for the top "+FAST["1m"]+"/"+FAST["5m"]+" coins, ticker-built for the rest)",errors:state.errors.slice(-4),updatedAt:state.lastUpdate,source:"MEXC Spot + Futures public REST"}));
 app.get("/api/config",(_q,res)=>res.json({telegramConfigured:!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID),alertsLocked:!process.env.ALERT_PIN,whatsappConfigured:!!(process.env.WHATSAPP_ACCESS_TOKEN&&process.env.WHATSAPP_PHONE_NUMBER_ID&&process.env.WHATSAPP_TO),timeframes:TF,coinLimit:Number.isFinite(MAX_COINS)?MAX_COINS:"all",fastCoins:FAST,source:"MEXC Spot",build:BUILD,futuresOnly:!!alerts.settings().futuresOnly}));
 app.get("/api/timeline",(_q,res)=>res.json(timeline()));
@@ -212,6 +242,8 @@ const alerts=createAlerts({app,coins:()=>state.coins,calc,rsi,TF,TF_MS,klines,br
 const buyzone=createBuyZone({app,coins:()=>state.coins,calc,rsi,alerts,broadcast,logErr});
 const radar=createRadar({app,coins:()=>state.coins,calc,alerts,logErr,broadcast});
 const pumplab=createPumpLab({app,coins:()=>state.coins,get,klines,alerts,watch:()=>[...alerts.golden().map(g=>g.symbol),...radar.symbols()],ready:()=>state.progress.percent>=100,logErr,isBig:c=>radar.isBig(c)});
+/* one shutdown path: save what is only kept in memory (radar sampling history, OI history), then exit */
+for(const sig of["SIGTERM","SIGINT"])process.once(sig,()=>{try{radar.flush();}catch{}try{pumplab.flush();}catch{}try{saveOI();}catch{}process.exit(0);});
 app.get("/api/backtest",async(req,res)=>{try{if(limited(req,30))return res.status(429).json({error:"Too many requests."});const symbol=String(req.query.symbol||"").toUpperCase();if(!/^[A-Z0-9]{4,24}$/.test(symbol))return res.status(400).json({error:"Invalid symbol."});const rows=await get("/api/v3/klines?symbol="+symbol+"&interval=4h&limit=500",2),closes=rows.map(x=>num(x[4])),values=closes.map((_,i)=>i<PERIOD?null:rsi(closes.slice(0,i+1)));let entry=null,trades=[];for(let i=PERIOD+1;i<values.length;i++){const p=values[i-1],v=values[i];if(p==null||v==null)continue;if(entry===null&&p<30&&v>=30)entry={price:closes[i],time:num(rows[i][0])};else if(entry&&v>=50){trades.push({entry:entry.price,exit:closes[i],returnPct:(closes[i]-entry.price)/entry.price*100,entryTime:entry.time,exitTime:num(rows[i][0])});entry=null;}}const wins=trades.filter(t=>t.returnPct>0).length,net=trades.reduce((a,t)=>a+t.returnPct,0);let equity=0,peak=0,maxDd=0;for(const t of trades){equity+=t.returnPct;peak=Math.max(peak,equity);maxDd=Math.max(maxDd,peak-equity);}res.json({symbol,timeframe:"4h",period:14,historyBars:rows.length,trades:trades.length,wins,losses:trades.length-wins,winRate:trades.length?wins/trades.length*100:null,netReturnPct:net,maxDrawdownPct:maxDd,latestTrades:trades.slice(-8).reverse(),method:"Educational RSI-14 illustration: cross back above 30, exit at 50.",disclaimer:"Historical illustration only; excludes fees and slippage. Not a prediction or recommendation."});}catch(e){res.status(502).json({error:e.message});}});
 server.on("upgrade",(req,socket,head)=>{if(req.url!=="/ws")return socket.destroy();wss.handleUpgrade(req,socket,head,ws=>wss.emit("connection",ws,req));});
 wss.on("connection",ws=>{ws.send(JSON.stringify({type:"hello",data:{status:state.status,coins:state.coins.size,listed:state.universe.length,build:BUILD,settings:alerts.settings()}}));if(state.coins.size)ws.send(JSON.stringify({type:"market",data:marketPayload()}));});

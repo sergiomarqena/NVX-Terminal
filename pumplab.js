@@ -11,8 +11,9 @@ import path from "node:path";
 import {BIG} from "./radar.js";
 
 const BAR=15*60000,H=3600000,LOOK=100,MAXEV=3000,MAXCTL=6000;
-const DEF={enabled:true,pumpPct:15,bigPct:30,windowH:4,minQuoteVolume:150000,maxCoins:260,pages:2,refreshH:6,excludeBig:true};
-const FN=["volBuild","volSpike","coil","rsi15","rsiTurn","dropped","recov","rel4h","chg24","posRange"];
+const DEF={enabled:true,futuresOnly:true,pumpPct:15,bigPct:30,windowH:4,minQuoteVolume:150000,maxCoins:260,pages:2,refreshH:6,excludeBig:true};
+const VER=2;                                           // bump when the feature list changes: old learned data is dropped and relearned
+const FN=["volBuild","volSpike","coil","rsi15","rsiTurn","dropped","recov","rel4h","chg24","posRange","vol20","volRun","vol20slope","dlt6","dltLast"];
 const clamp=(v,a,b,d)=>{v=Number(v);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d;};
 const r2=x=>x==null||!Number.isFinite(x)?null:Math.round(x*100)/100;
 const r3=x=>x==null||!Number.isFinite(x)?null:Math.round(x*1000)/1000;
@@ -34,7 +35,16 @@ export function features(k,i,btc){
   let mn=Infinity;for(let j=i-23;j<=i;j++)mn=Math.min(mn,k.l[j]);
   let h96=0,l96=Infinity;for(let j=i-95;j<=i;j++){h96=Math.max(h96,k.h[j]);l96=Math.min(l96,k.l[j]);}
   const b1=btc(k.t[i]),b0=btc(k.t[i-16]),rel=b1>0&&b0>0?((c/k.c[i-16]-1)-(b1/b0-1))*100:0;
-  return[v4/4/m,vmax/m,(hi/lo-1)*100,r,r-rp,(mn/k.c[i-24]-1)*100,(c/mn-1)*100,rel,(c/k.c[i-96]-1)*100,h96>l96?(c-l96)/(h96-l96):.5];
+  /* volume vs its own 20-bar average (the "Vol MA" line under the candles), how many bars in a row sit above it, and whether that average is rising */
+  const sma=(e)=>{let s=0;for(let j=e-19;j<=e;j++)s+=k.q[j];return s/20;};
+  const ma=sma(i);if(!(ma>0))return null;
+  let run=0;for(let j=i;j>i-12;j--){if(k.q[j]>sma(j))run++;else break;}
+  const slope=sma(i-10)>0?ma/sma(i-10):1;
+  /* estimated delta: each bar's volume split into buy / sell by where the close sits inside the bar (+1 = closed on the high, -1 = on the low) */
+  const clv=j=>{const r=k.h[j]-k.l[j];return r>0?((k.c[j]-k.l[j])-(k.h[j]-k.c[j]))/r:0;};
+  let ds=0,vs=0;for(let j=i-5;j<=i;j++){ds+=k.q[j]*clv(j);vs+=k.q[j];}
+  return[v4/4/m,vmax/m,(hi/lo-1)*100,r,r-rp,(mn/k.c[i-24]-1)*100,(c/mn-1)*100,rel,(c/k.c[i-96]-1)*100,h96>l96?(c-l96)/(h96-l96):.5,
+    k.q[i]/ma,run,slope,vs>0?ds/vs:0,clv(i)];
 }
 
 /* pump events + control samples inside one coin's candle series */
@@ -88,7 +98,12 @@ const WHY={
   recov:v=>"recovering "+sgn(v)+" off the low",
   rel4h:v=>v>=0?"stronger than BTC by "+sgn(v)+" (4 h)":"weaker than BTC by "+Math.abs(v).toFixed(1)+"% (4 h)",
   chg24:v=>"24 h move "+sgn(v),
-  posRange:v=>"price in the "+(v<.33?"lower":v>.66?"upper":"middle")+" part of its 24 h range"};
+  posRange:v=>"price in the "+(v<.33?"lower":v>.66?"upper":"middle")+" part of its 24 h range",
+  vol20:v=>"last candle volume "+fmtX(v)+" its 20-bar average",
+  volRun:v=>"volume above its 20-bar average for "+Math.round(v)+" candle"+(Math.round(v)===1?"":"s")+" in a row",
+  vol20slope:v=>"20-bar volume average "+(v>=1?"rising":"falling")+" ("+((v-1)*100>=0?"+":"")+((v-1)*100).toFixed(0)+"% in 10 bars)",
+  dlt6:v=>(v>=0?"buyers ahead":"sellers ahead")+" in the last 6 candles (estimated delta "+(v>=0?"+":"")+(v*100).toFixed(0)+"%)",
+  dltLast:v=>"last candle closed "+(v>=.3?"near its high":v<=-.3?"near its low":"mid-range")};
 
 export function explain(model,f){
   const parts=FN.map((n,i)=>({n,i,c:model.w[i][binOf(model.edges[i],f[i])]})).filter(x=>x.c>=.2).sort((a,b)=>b.c-a.c).slice(0,3);
@@ -99,8 +114,9 @@ export function explain(model,f){
 /* ---------- the service ---------- */
 export function createPumpLab({app,coins,get,klines,alerts,watch,ready,logErr,isBig}){
   const DIR=process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH||path.join(process.cwd(),"data"),FILE=path.join(DIR,"pumplab.json");
-  let db={settings:{...DEF},ev:[],ctl:[],eligible:0,runEv:0,model:null,report:null,lastRun:0};
-  try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={...db,...d,settings:{...DEF,...(d.settings||{})},ev:d.ev||[],ctl:d.ctl||[]};}catch{}
+  let db={settings:{...DEF},ev:[],ctl:[],eligible:0,runEv:0,model:null,report:null,lastRun:0,ver:VER,live:[]};
+  try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={...db,...d,settings:{...DEF,...(d.settings||{})},ev:d.ev||[],ctl:d.ctl||[],live:d.live||[]};
+    if(d.ver!==VER){db.ev=[];db.ctl=[];db.model=null;db.report=null;db.lastRun=0;db.eligible=0;db.runEv=0;db.ver=VER;}}catch{}
   const S=()=>db.settings;
   let saveT=null,run={running:false,done:0,total:0,startedAt:0,error:null,phase:""},scores=new Map(),bigSet=new Set(BIG);
   const save=()=>{clearTimeout(saveT);saveT=setTimeout(()=>{try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(FILE+".tmp",JSON.stringify(db));fs.renameSync(FILE+".tmp",FILE);}catch(e){logErr(e);}},500);};
@@ -145,7 +161,7 @@ export function createPumpLab({app,coins,get,klines,alerts,watch,ready,logErr,is
     if(run.running)return false;
     run={running:true,done:0,total:0,startedAt:Date.now(),error:null,phase:"starting"};
     try{
-      const s=S(),list=[...coins().values()].filter(c=>c.price>0&&(c.quoteVolume||0)>=s.minQuoteVolume&&!(s.excludeBig&&(isBig?isBig(c):bigSet.has(String(c.base||"").toUpperCase())))&&c.symbol!=="BTCUSDT")
+      const s=S(),list=[...coins().values()].filter(c=>c.price>0&&(c.quoteVolume||0)>=s.minQuoteVolume&&(!s.futuresOnly||c.hasFutures)&&!(s.excludeBig&&(isBig?isBig(c):bigSet.has(String(c.base||"").toUpperCase())))&&c.symbol!=="BTCUSDT")
         .sort((a,b)=>b.quoteVolume-a.quoteVolume).slice(0,s.maxCoins);
       run.total=list.length+1;run.phase="BTC";
       const btc=btcFn(await history("BTCUSDT",s.pages));run.done=1;
@@ -173,7 +189,7 @@ export function createPumpLab({app,coins,get,klines,alerts,watch,ready,logErr,is
   }
 
   /* ---------- live scoring ---------- */
-  async function scoreOne(symbol,btcF){
+  async function scoreOne(symbol,btcF,hook){
     const m=db.model;if(!m)return null;
     const hit=scores.get(symbol);if(hit&&Date.now()-hit.at<150000)return hit;
     const r=await klines(symbol,"15m",260),cs=r.candles;if(!cs||cs.length<LOOK+10)return null;
@@ -182,6 +198,7 @@ export function createPumpLab({app,coins,get,klines,alerts,watch,ready,logErr,is
     const f=features(k,k.c.length-1,btcF);if(!f)return null;
     const rs=raw(m,f),score=pct(m,rs),ex=explain(m,f);
     const out={symbol,score,raw:rs,good:ex.good,bad:ex.bad,at:Date.now(),f:f.map(r2)};
+    if(hook){try{hook(k);}catch(e){logErr(e);}}
     scores.set(symbol,out);if(scores.size>500)scores.delete(scores.keys().next().value);return out;
   }
   async function scoreMany(symbols){
@@ -191,38 +208,119 @@ export function createPumpLab({app,coins,get,klines,alerts,watch,ready,logErr,is
     for(const s of symbols.slice(0,120)){try{const o=await scoreOne(s,btcF);if(o)out[s]=o;}catch(e){/* keep going */}}
     return out;
   }
+  /* ---------- real delta (taker buy minus taker sell, from the last 1000 trades) ---------- */
+  let dstat={ok:null,error:null,checkedAt:0,source:"MEXC spot trades"};
+  async function realDelta(symbol){
+    if(dstat.ok===false&&Date.now()-dstat.checkedAt<30*60000)return null;            // endpoint did not work: retry every 30 min only
+    try{
+      const rows=await get("/api/v3/trades?symbol="+symbol+"&limit=1000",5);
+      if(!Array.isArray(rows)||!rows.length)throw new Error("empty response");
+      const r0=rows[0];if(!("isBuyerMaker" in r0)&&!("m" in r0))throw new Error("trade rows carry no buy/sell side");
+      const now=Date.now();let oldest=now,b5=0,s5=0,b15=0,s15=0;
+      for(const x of rows){
+        const t=+(x.time??x.T);if(!(t>0))continue;oldest=Math.min(oldest,t);
+        const q=+(x.quoteQty??0)||(+x.price*+x.qty)||0,buy=(x.isBuyerMaker??x.m)===false,age=now-t;
+        if(age<=15*60000){if(buy)b15+=q;else s15+=q;}
+        if(age<=5*60000){if(buy)b5+=q;else s5+=q;}
+      }
+      dstat={ok:true,error:null,checkedAt:now,source:"MEXC spot trades"};
+      const t5=b5+s5,t15=b15+s15;
+      return{d5:t5>0?(b5-s5)/t5:null,d15:t15>0?(b15-s15)/t15:null,cov:Math.min(15,(now-oldest)/60000),v15:t15};
+    }catch(e){dstat={ok:false,error:String(e.message).slice(0,140),checkedAt:Date.now(),source:"MEXC spot trades"};return null;}
+  }
+
+  /* ---------- live log: what every scored coin looked like, and what it did in the next 4 h (a forward test that cannot be fooled by hindsight) ---------- */
+  const LIVE_MAX=15000,lastLog=new Map(),open=new Map();let liveSaved=0;
+  for(const r of db.live){lastLog.set(r.s,Math.max(lastLog.get(r.s)||0,r.t));if(!r.done){if(!open.has(r.s))open.set(r.s,[]);open.get(r.s).push(r);}}
+  function logRow(c,o,d){
+    const row={s:c.symbol,t:Date.now(),p:c.price,raw:r3(o.raw),f:o.f,oi1h:c.oi1h??null,oi4h:c.oi4h??null,d5:d&&d.d5!=null?r2(d.d5):null,d15:d&&d.d15!=null?r2(d.d15):null,pk:0,done:0};
+    db.live.push(row);if(db.live.length>LIVE_MAX)db.live.splice(0,db.live.length-LIVE_MAX);
+    if(!open.has(c.symbol))open.set(c.symbol,[]);open.get(c.symbol).push(row);
+  }
+  function liveUpdate(sym,k){
+    const rows=open.get(sym);if(!rows||!rows.length)return;const now=Date.now();
+    for(const r of rows.slice()){
+      let mx=0;for(let i=k.t.length-1;i>=0&&k.t[i]>=r.t-15*60000;i--)mx=Math.max(mx,k.h[i]);
+      if(mx>0)r.pk=Math.max(r.pk,r2((mx/r.p-1)*100));
+      if(now-r.t>=4*H+10*60000){r.done=1;rows.splice(rows.indexOf(r),1);}
+    }
+    if(!rows.length)open.delete(sym);
+  }
+  const corr=(a,b)=>{const n=a.length;if(n<30)return null;const ma=a.reduce((x,y)=>x+y,0)/n,mb=b.reduce((x,y)=>x+y,0)/n;let sab=0,saa=0,sbb=0;for(let i=0;i<n;i++){sab+=(a[i]-ma)*(b[i]-mb);saa+=(a[i]-ma)**2;sbb+=(b[i]-mb)**2;}return saa>0&&sbb>0?sab/Math.sqrt(saa*sbb):null;};
+  function analyseLive(){
+    const s=S(),rows=db.live.filter(r=>r.done),NEED=150;
+    if(rows.length<NEED){db.forward={ok:false,rows:db.live.length,done:rows.length,need:NEED};return;}
+    const hit=r=>r.pk>=s.pumpPct,pumps=rows.filter(hit).length,base=pumps/rows.length*100;
+    const defs=[["Volume vs its 20-bar average",r=>r.f[10]],["Candles in a row above the volume average",r=>r.f[11]],["20-bar volume average trend",r=>r.f[12]],["Estimated delta (6 candles)",r=>r.f[13]],["Real delta (15 min)",r=>r.d15],["OI change 1 h (%)",r=>r.oi1h],["OI change 4 h (%)",r=>r.oi4h],["Pump Lab raw score",r=>r.raw]];
+    const items=[];
+    for(const[name,fn]of defs){
+      const v=rows.map(r=>({x:fn(r),h:hit(r)})).filter(o=>o.x!=null&&Number.isFinite(o.x));if(v.length<100)continue;
+      const xs=v.map(o=>o.x).sort((a,b)=>a-b),t1=xs[Math.floor(xs.length/3)],t2=xs[Math.floor(xs.length*2/3)];
+      const top=v.filter(o=>o.x>t2),bot=v.filter(o=>o.x<=t1),rate=a=>a.length?a.filter(o=>o.h).length/a.length*100:null;
+      const all=rate(v);items.push({name,n:v.length,topRate:r2(rate(top)),botRate:r2(rate(bot)),topN:top.length,botN:bot.length,all:r2(all),lift:all>0?r2(rate(top)/all):null,t1:r3(t1),t2:r3(t2)});
+    }
+    items.sort((a,b)=>(b.lift||0)-(a.lift||0));
+    const pr=rows.filter(r=>r.d15!=null&&Number.isFinite(r.f[13]));
+    db.forward={ok:true,rows:db.live.length,done:rows.length,pumps,base:r2(base),items,estVsReal:pr.length>=30?{n:pr.length,r:r2(corr(pr.map(r=>r.d15),pr.map(r=>r.f[13])))}:null,at:Date.now()};
+  }
+
+  /* ---------- plain-words tags for a scored coin (what stands out, not a recommendation) ---------- */
+  function tagsFor(o,c){
+    const f=o.f,t=[];if(!f)return t;
+    if(f[10]>=3)t.push({t:"Volume burst "+fmtX(f[10]),g:1});
+    if(f[11]>=3)t.push({t:"Volume up "+Math.round(f[11])+" candles",g:1});
+    else if(f[12]>=1.3)t.push({t:"Volume trend rising",g:1});
+    const dr=o.dr&&o.dr.d15!=null?o.dr.d15:null;
+    if(dr!=null){if(dr>=.2)t.push({t:"Real buy delta +"+Math.round(dr*100)+"%",g:1});else if(dr<=-.2)t.push({t:"Real sell delta "+Math.round(dr*100)+"%",g:0});}
+    else if(f[13]>=.25)t.push({t:"Buyers ahead (est.)",g:1});else if(f[13]<=-.25)t.push({t:"Sellers ahead (est.)",g:0});
+    if(c&&c.oi1h!=null){if(c.oi1h>=2)t.push({t:"OI +"+c.oi1h.toFixed(1)+"% 1h",g:1});else if(c.oi1h<=-2)t.push({t:"OI "+c.oi1h.toFixed(1)+"% 1h",g:0});}
+    t.push(f[7]>=3?{t:"Own strength vs BTC",g:1}:f[7]<=1?{t:"Moves with the market",g:null}:null);
+    return t.filter(Boolean).slice(0,5);
+  }
+  const decorate=(o,c)=>o?{...o,tags:tagsFor(o,c||coins().get(o.symbol))}:o;
+
   /* market-wide board: a rotating batch of liquid, non-big coins is scored every ~2.5 min (about 45 candle requests), so the page can list
      the coins that look most like the moments before pumps right now, BEFORE any RSI alert fires. Entries older than 25 min drop out. */
   let cursor=0;const board=new Map();
   async function scanBoard(){
     if(!db.model||run.running||!ready())return;
-    const s=S(),list=[...coins().values()].filter(c=>c.price>0&&(c.quoteVolume||0)>=s.minQuoteVolume&&c.symbol!=="BTCUSDT"&&!(s.excludeBig&&(isBig?isBig(c):false))).sort((a,b)=>b.quoteVolume-a.quoteVolume).slice(0,s.maxCoins);
+    const s=S(),list=[...coins().values()].filter(c=>c.price>0&&(c.quoteVolume||0)>=s.minQuoteVolume&&(!s.futuresOnly||c.hasFutures)&&c.symbol!=="BTCUSDT"&&!(s.excludeBig&&(isBig?isBig(c):false))).sort((a,b)=>b.quoteVolume-a.quoteVolume).slice(0,s.maxCoins);
     if(!list.length)return;
     let btcF=()=>null;try{const r=await klines("BTCUSDT","15m",260);const m=new Map(r.candles.map(x=>[x[0],x[4]]));btcF=t=>m.get(t)||null;}catch{}
     const n=Math.min(45,list.length);
     for(let i=0;i<n;i++){
       const c=list[(cursor+i)%list.length];
-      try{const o=await scoreOne(c.symbol,btcF);if(o)board.set(c.symbol,{...o,base:c.base,name:c.mcapName||null,price:c.price,qv:c.quoteVolume||0,chg24:c.change24h});}catch{}
+      try{
+        const o=await scoreOne(c.symbol,btcF,k=>liveUpdate(c.symbol,k));
+        if(o){
+          const prev=board.get(c.symbol);
+          board.set(c.symbol,{...o,dr:prev&&prev.dr,base:c.base,name:c.mcapName||null,price:c.price,qv:c.quoteVolume||0,chg24:c.change24h});
+          if(Date.now()-(lastLog.get(c.symbol)||0)>=60*60000){lastLog.set(c.symbol,Date.now());logRow(c,o,await realDelta(c.symbol));}
+        }
+      }catch{}
     }
+    /* real delta for the few best-looking coins of this batch, shown on the board and in their tags */
+    for(const v of[...board.values()].sort((a,b)=>b.raw-a.raw).slice(0,5)){if(!v.dr||Date.now()-v.dr.at>8*60000){const d=await realDelta(v.symbol);if(d)v.dr={...d,at:Date.now()};}}
+    if(Date.now()-liveSaved>10*60000){liveSaved=Date.now();save();}
     cursor=(cursor+n)%list.length;
     const cut=Date.now()-25*60000;for(const[k,v]of board)if(v.at<cut||!coins().has(k))board.delete(k);
   }
   const topList=()=>{
     const m=db.model;if(!m)return[];
     return[...board.values()].sort((a,b)=>b.raw-a.raw).slice(0,12).map(v=>{const c=coins().get(v.symbol)||{};
-      return{symbol:v.symbol,base:v.base,name:v.name,score:v.score,top1:v.raw>=m.sums[99],good:v.good,bad:v.bad,price:c.price||v.price,chg24:c.change24h??v.chg24,qv:c.quoteVolume||v.qv,at:v.at};});
+      return{symbol:v.symbol,base:v.base,name:v.name,score:v.score,top1:v.raw>=m.sums[99],good:v.good,bad:v.bad,price:c.price||v.price,chg24:c.change24h??v.chg24,qv:c.quoteVolume||v.qv,at:v.at,tags:tagsFor(v,c)};});
   };
   const tracked=()=>{try{return[...new Set(watch())];}catch{return[];}};
   async function refreshTracked(){const t=tracked();if(t.length)await scoreMany(t);}
 
   /* ---------- API ---------- */
   const rate=()=>{const m=db.report&&db.report.baseRate;return m;};
-  app.get("/api/pumplab",(_q,res)=>res.json({settings:S(),report:db.report,run,lastRun:db.lastRun,hasModel:!!db.model,now:Date.now()}));
+  app.get("/api/pumplab",(_q,res)=>res.json({settings:S(),report:db.report,run,lastRun:db.lastRun,hasModel:!!db.model,delta:dstat,forward:db.forward||null,liveRows:db.live.length,oiCoins:[...coins().values()].filter(c=>c.oi1h!=null).length,now:Date.now()}));
   app.get("/api/pumplab/scores",async(req,res)=>{
     try{
       const want=String(req.query.symbols||"").split(",").map(x=>x.trim().toUpperCase()).filter(x=>/^[A-Z0-9]{3,24}$/.test(x));
       const map=coins(),list=want.length?want.filter(x=>map.has(x)):tracked();
-      res.json({ok:true,hasModel:!!db.model,baseRate:rate(),items:await scoreMany(list),now:Date.now()});
+      {const raw=await scoreMany(list),items={};for(const[k,v]of Object.entries(raw))items[k]=decorate({...v,dr:(board.get(k)||{}).dr});res.json({ok:true,hasModel:!!db.model,baseRate:rate(),items,now:Date.now()});}
     }catch(e){res.status(502).json({ok:false,error:e.message});}});
   app.get("/api/pumplab/top",(_q,res)=>res.json({ok:true,hasModel:!!db.model,items:topList(),scanned:board.size,now:Date.now()}));
   app.post("/api/pumplab/run",alerts.auth,(_q,res)=>{if(run.running)return res.status(409).json({error:"Already running."});backfill();res.json({ok:true});});
@@ -231,9 +329,9 @@ export function createPumpLab({app,coins,get,klines,alerts,watch,ready,logErr,is
     s.pumpPct=clamp(b.pumpPct??s.pumpPct,5,100,DEF.pumpPct);s.bigPct=Math.max(s.pumpPct,clamp(b.bigPct??s.bigPct,10,300,DEF.bigPct));s.windowH=clamp(b.windowH??s.windowH,1,8,DEF.windowH);
     s.minQuoteVolume=clamp(b.minQuoteVolume??s.minQuoteVolume,10000,5e7,DEF.minQuoteVolume);s.maxCoins=Math.round(clamp(b.maxCoins??s.maxCoins,30,600,DEF.maxCoins));
     s.pages=Math.round(clamp(b.pages??s.pages,1,4,DEF.pages));s.refreshH=clamp(b.refreshH??s.refreshH,1,48,DEF.refreshH);
-    if("enabled" in b)s.enabled=!!b.enabled;if("excludeBig" in b)s.excludeBig=!!b.excludeBig;
+    if("enabled" in b)s.enabled=!!b.enabled;if("excludeBig" in b)s.excludeBig=!!b.excludeBig;if("futuresOnly" in b)s.futuresOnly=!!b.futuresOnly;
     save();res.json({ok:true,settings:s});});
-  app.delete("/api/pumplab/data",alerts.auth,(_q,res)=>{db.ev=[];db.ctl=[];db.model=null;db.report=null;db.eligible=0;scores.clear();save();res.json({ok:true});});
+  app.delete("/api/pumplab/data",alerts.auth,(_q,res)=>{db.ev=[];db.ctl=[];db.model=null;db.report=null;db.eligible=0;db.live=[];scores.clear();save();res.json({ok:true});});
 
   /* auto: first run a few minutes after the screener is ready, then every refreshH hours; scores of tracked coins refresh every 2 min */
   let timer=null;
@@ -244,8 +342,9 @@ export function createPumpLab({app,coins,get,klines,alerts,watch,ready,logErr,is
       if(Date.now()-db.lastRun>S().refreshH*H&&Date.now()-boot>180000)backfill();
     },60000);
     setInterval(()=>{if(S().enabled&&db.model&&!run.running)refreshTracked().catch(logErr);},120000);
-    setInterval(()=>{if(S().enabled)scanBoard().catch(logErr);},150000);setTimeout(()=>{if(S().enabled)scanBoard().catch(logErr);},60000);
+    setInterval(()=>{if(S().enabled)scanBoard().catch(logErr);},150000);
+    setInterval(()=>{try{analyseLive();}catch(e){logErr(e);}},30*60000);setTimeout(()=>{try{analyseLive();}catch(e){logErr(e);}},90000);setTimeout(()=>{if(S().enabled)scanBoard().catch(logErr);},60000);
   }
   const boot=Date.now();
-  return{start,backfill,scoreMany,db:()=>db};
+  return{start,backfill,scoreMany,scanBoard,analyseLive,realDelta,flush:()=>{try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(FILE,JSON.stringify(db));}catch{}},db:()=>db};
 }

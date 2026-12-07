@@ -223,6 +223,28 @@ export function createAlerts(ctx){
   app.delete("/api/golden/:symbol",auth,(req,res)=>{const sym=String(req.params.symbol||"").toUpperCase();db.golden=db.golden.filter(g=>g.symbol!==sym);save();broadcast("golden",goldPublic());res.json({ok:true,...goldPublic()});});
   app.delete("/api/golden",auth,(_q,res)=>{db.golden=[];save();broadcast("golden",goldPublic());res.json({ok:true,...goldPublic()});});
   app.get("/api/alerts",auth,(_q,res)=>res.json(status()));
+  /* why did / didn't the alert rules fire on this coin? (used by the "why wasn't this coin caught?" checker) */
+  function explain(c){
+    return db.rules.map(r=>{
+      const set=new Set(r.symbols),blocks=[],v=calc(c,r.tf),op=r.op||"above";
+      if(!r.enabled)blocks.push("this alert is switched off");
+      if(!inScope(r,c,set))blocks.push("the coin is outside this alert's coin scope");
+      if((c.quoteVolume||0)<r.minQuoteVolume)blocks.push("24h volume $"+Math.round((c.quoteVolume||0)/1000)+"K is under this alert's minimum $"+Math.round(r.minQuoteVolume/1000)+"K");
+      if(db.settings.futuresOnly&&!c.hasFutures)blocks.push("Futures only is ON and this coin has no futures contract");
+      if(r.minMcap&&!(c.mcap>=r.minMcap))blocks.push("market cap is under this alert's minimum");
+      if(r.maxMcap&&!(c.mcap>0&&c.mcap<=r.maxMcap))blocks.push("market cap is above this alert's maximum");
+      let note="";
+      if(v!=null){
+        if(op!=="below"&&v>=r.level)note="RSI "+tfLabel(r)+" is "+rv(v)+", already above "+r.level+". The alert only fires when RSI CROSSES "+r.level+" from below, so while it stays above it stays quiet.";
+        else if(op!=="above"&&v<=r.level)note="RSI is "+rv(v)+", already below "+r.level+" (fires on a cross only).";
+        else note="RSI "+tfLabel(r)+" is "+rv(v)+": it has not crossed "+r.level+" yet.";
+      }
+      if(r.vol&&r.vol.on)note+=" Also needs a volume check ("+(r.vol.tf||"")+" bar above its average) to pass at the moment of the cross.";
+      const hs=(db.hits[c.symbol]||[]).filter(h=>h.rule===r.name).slice(-3).map(h=>({t:h.t,p:h.p}));
+      return{rule:r.name,tf:r.tf,level:r.level,op,enabled:!!r.enabled,rsi:rv(v),blocks,note,hits:hs};
+    });
+  }
+  const tfLabel=r=>String(r.tf||"").toUpperCase();
   /* public, read-only: the time and price of every alert that fired on one coin (the chart draws them) */
   app.get("/api/alerts/hits",(req,res)=>{const s=String(req.query.symbol||"").toUpperCase();if(!/^[A-Z0-9]{4,24}$/.test(s))return res.status(400).json({error:"Invalid symbol."});res.json({symbol:s,hits:(db.hits[s]||[]).map(h=>({t:h.t,p:h.p,tf:h.tf}))});});
   app.post("/api/alerts/rules",auth,(req,res)=>{try{if(db.rules.length>=30)throw Error("Maximum 30 alerts — delete one first.");const r=clean(req.body);db.rules.push(r);save();res.json({ok:true,rule:r,...status()});}catch(e){res.status(400).json({error:e.message});}});
@@ -250,5 +272,5 @@ export function createAlerts(ctx){
     if(i>=0)db.subs[i]=rec;else{if(db.subs.length>=20)db.subs.shift();db.subs.push(rec);}save();res.json({ok:true,subscribers:db.subs.length});});
   app.post("/api/push/unsubscribe",auth,(req,res)=>{db.subs=db.subs.filter(x=>x.endpoint!==req.body?.endpoint);save();res.json({ok:true,subscribers:db.subs.length});});
 
-  return{evaluate,reseed,status,settings:()=>db.settings,sendTelegram,auth,golden:()=>db.golden};
+  return{evaluate,reseed,explain,status,settings:()=>db.settings,sendTelegram,auth,golden:()=>db.golden,hitsOf:s=>(db.hits[s]||[]).map(h=>({t:h.t,p:h.p,tf:h.tf}))};
 }
