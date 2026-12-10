@@ -3,7 +3,7 @@
 (()=>{
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-let G={list:[],expireH:0,now:Date.now()},off=0,open=true,loaded=false;
+let G={list:[],expireH:0,gate:null,gateStat:null,now:Date.now()},off=0,open=true,loaded=false;
 try{open=localStorage.getItem("nvx-golden-open")!=="0";}catch{}
 const nowS=()=>Date.now()-off;
 const note=m=>{if(window.NvxSound)NvxSound.toast("<b>"+esc(m)+"</b>",null,6000);};
@@ -32,7 +32,7 @@ async function call(method,url,body){
 }
 function accept(d){
   if(!d||!Array.isArray(d.list))return;
-  G={list:d.list,expireH:d.expireH||0,now:d.now||Date.now()};off=Date.now()-G.now;syms=set();loaded=true;
+  G={list:[...d.list].sort((a,b)=>(b.lastAt||b.addedAt)-(a.lastAt||a.addedAt)),expireH:d.expireH||0,gate:d.gate||null,gateStat:d.gateStat||null,now:d.now||Date.now()};off=Date.now()-G.now;syms=set();loaded=true;
   render();
   if(typeof renderDetail==="function"&&typeof detailSymbol!=="undefined"&&detailSymbol)renderDetail(detailSymbol);
   if(typeof tableFilters!=="undefined"&&tableFilters.has("golden")&&typeof renderTable==="function")renderTable();
@@ -44,17 +44,18 @@ async function load(){try{const r=await fetch("/api/golden",{cache:"no-store"});
 function render(){
   const body=$("g-body");if(!body)return;
   $("g-count").textContent=G.list.length;
-  $("g-sub").textContent=G.list.length?"Newest first · time = the moment the alert fired · % = move since then":"Coins your alerts fired on — added automatically the moment the alert triggers";
-  $("g-exp").value=String(G.expireH);$("g-clear").hidden=!G.list.length;
+  $("g-sub").textContent=G.list.length?"Latest alert on top (a coin that alerts again jumps back to the top) · first alert time shown · % = move since the first alert":"Coins your alerts fired on — added automatically the moment the alert triggers";
+  $("g-exp").value=String(G.expireH);
+  if(G.gate){const gt=G.gate;$("g-gate").checked=gt.on!==false;if(document.activeElement!==$("g-gs"))$("g-gs").value=gt.minScore;$("g-gc").value=String(gt.minConfirm);const st=G.gateStat||{};$("g-gstat").textContent=(st.pass||st.block)?"passed "+(st.pass||0)+" · held back "+(st.block||0):"";}$("g-clear").hidden=!G.list.length;
   $("golden-panel").classList.toggle("collapsed",!open);$("g-toggle").textContent=open?"▾ Hide":"▸ Show";$("g-toggle").setAttribute("aria-expanded",String(open));
   if(!open){body.innerHTML="";return;}
   if(!G.list.length){body.innerHTML='<p class="g-empty">Nothing here yet. The next time one of your alerts fires on a coin, it appears in this list with the time it was added.<br><small>You can also add a coin yourself: open it and tap “Add to Golden ✦”.</small></p>';return;}
-  body.innerHTML='<div class="g-scroll"><table class="g-table"><thead><tr><th>Coin</th><th>Added</th><th>Alert</th><th>RSI then → now</th><th>Price then</th><th>Price now</th><th>Since added</th><th>Peak</th><th>Dip</th><th></th></tr></thead><tbody>'+
+  body.innerHTML='<div class="g-scroll"><table class="g-table"><thead><tr><th>Coin</th><th>First alert</th><th>Alert</th><th>RSI then → now</th><th>Price then</th><th>Price now</th><th>Since added</th><th>Peak</th><th>Dip</th><th></th></tr></thead><tbody>'+
     G.list.map(g=>{
-      const fresh=nowS()-g.addedAt<600000;
-      return '<tr class="'+(fresh?"g-new":"")+'" data-sym="'+esc(g.symbol)+'">'+
-      '<td class="g-coin"><b>'+esc(g.base)+'</b>'+(g.count>1?' <span class="g-x" title="Fired '+g.count+' times · last '+esc(clock(g.lastAt))+' · '+esc(g.lastRule||"")+'">×'+g.count+'</span>':"")+(g.manual?' <span class="g-x man" title="Added by hand">hand</span>':"")+'</td>'+
-      '<td class="g-when"><b>'+esc(clock(g.addedAt))+'</b><small data-ago="'+g.addedAt+'">'+ago(nowS()-g.addedAt)+'</small></td>'+
+      const fresh=nowS()-g.addedAt<600000,re=g.count>1&&nowS()-(g.lastAt||0)<600000&&!fresh;
+      return '<tr class="'+(fresh?"g-new":re?"g-new g-re":"")+'" data-sym="'+esc(g.symbol)+'">'+
+      '<td class="g-coin"><b>'+esc(g.base)+'</b>'+(fresh?' <span class="g-x g-b-new">NEW</span>':"")+(re?' <span class="g-x g-b-re">RE-ALERT</span>':"")+(g.count>1?' <span class="g-x" title="Fired '+g.count+' times · last '+esc(clock(g.lastAt))+' · '+esc(g.lastRule||"")+'">×'+g.count+'</span>':"")+(g.manual?' <span class="g-x man" title="Added by hand">hand</span>':"")+'</td>'+
+      '<td class="g-when"><b>'+esc(clock(g.addedAt))+'</b><small data-ago="'+g.addedAt+'">'+ago(nowS()-g.addedAt)+'</small>'+(g.count>1?'<small class="g-last" title="'+esc(g.lastRule||"")+'">last alert '+esc(clock(g.lastAt))+'</small>':"")+'</td>'+
       '<td class="g-rule"><b>'+esc(g.rule||"")+'</b><small>'+(g.tf?esc(tfLabel(g.tf))+" RSI "+(g.dir==="down"?"↓":"↑"):"manual")+'</small></td>'+
       '<td class="g-rsi">'+(g.rsi==null?"—":g.rsi.toFixed(1))+' → <b data-k="rsi">—</b></td>'+
       '<td>'+price(g.price)+'</td><td data-k="now">—</td><td data-k="since">—</td><td data-k="peak">—</td><td data-k="dip">—</td>'+
@@ -81,6 +82,8 @@ function refreshLive(){
 function bind(){
   $("g-toggle").onclick=()=>{open=!open;try{localStorage.setItem("nvx-golden-open",open?"1":"0");}catch{}render();};
   $("g-clear").onclick=async()=>{if(!confirm("Remove every coin from the Golden Watchlist?"))return;const d=await call("DELETE","/api/golden");if(d)accept(d);};
+  const saveGate=async()=>{const d=await call("PUT","/api/alerts/settings",{gate:{on:$("g-gate").checked,minScore:Number($("g-gs").value),minConfirm:Number($("g-gc").value)}});if(d){if(d.settings)G.gate=d.settings.gate;note($("g-gate").checked?"Quality gate on: score ≥ "+$("g-gs").value+" and "+$("g-gc").value+"+ confirmations.":"Quality gate off: every alert goes through.");load();}else load();};
+  $("g-gate").onchange=saveGate;$("g-gs").onchange=saveGate;$("g-gc").onchange=saveGate;
   $("g-exp").onchange=async()=>{const h=Number($("g-exp").value),d=await call("PUT","/api/alerts/settings",{goldenExpireH:h});if(!d){$("g-exp").value=String(G.expireH);return;}load();note(h?"Coins are removed "+($("g-exp").selectedOptions[0].text.toLowerCase())+" after they were added.":"Coins stay until you remove them.");};
 }
 window.NvxGolden={

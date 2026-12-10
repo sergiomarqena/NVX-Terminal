@@ -19,8 +19,8 @@ export function createAlerts(ctx){
   const durable=!!(process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH);
   const SITE=(process.env.PUBLIC_URL||(process.env.RAILWAY_PUBLIC_DOMAIN?"https://"+process.env.RAILWAY_PUBLIC_DOMAIN:"")).replace(/\/$/,"");
   const TG_API=(process.env.TELEGRAM_API_URL||"https://api.telegram.org").replace(/\/$/,"");
-  let db={rules:[],subs:[],log:[],golden:[],hits:{},vapid:null,settings:{futuresOnly:false,goldenExpireH:0}};
-  try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={...db,...d,rules:d.rules||[],subs:d.subs||[],log:d.log||[],golden:Array.isArray(d.golden)?d.golden:[],hits:d.hits&&typeof d.hits==='object'?d.hits:{},settings:{futuresOnly:false,goldenExpireH:0,...(d.settings||{})}};}catch{}
+  let db={rules:[],subs:[],log:[],golden:[],hits:{},vapid:null,settings:{futuresOnly:false,goldenExpireH:0,source:"futures",gate:{on:true,minScore:85,minConfirm:2}},gateStat:{pass:0,block:0,since:Date.now()}};
+  try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={...db,...d,rules:d.rules||[],subs:d.subs||[],log:d.log||[],golden:Array.isArray(d.golden)?d.golden:[],hits:d.hits&&typeof d.hits==='object'?d.hits:{},settings:{futuresOnly:false,goldenExpireH:0,source:"futures",gate:{on:true,minScore:85,minConfirm:2},...(d.settings||{})},gateStat:d.gateStat||db.gateStat};}catch{}
   /* the per-alert "futures only" checkbox is gone: one global switch (the toolbar button) covers every alert */
   if(db.rules.some(r=>r.futuresOnly))db.settings.futuresOnly=true;db.rules.forEach(r=>{delete r.futuresOnly;});
   let saveT=null;
@@ -77,6 +77,7 @@ export function createAlerts(ctx){
       mode:b.mode==="close"?"close":"live",scope,symbols,minMcap:clamp(b.minMcap,0,1e13,0),maxMcap:clamp(b.maxMcap,0,1e13,0),
       also:(Array.isArray(b.also)?b.also:[]).slice(0,3).map(a=>({tf:String(a&&a.tf),op:a&&a.op==="below"?"below":"above",level:+Number(a&&a.level).toFixed(2)})).filter(a=>TF.includes(a.tf)&&a.level>0&&a.level<100),minQuoteVolume:clamp(b.minQuoteVolume,0,1e12,0),cooldownMin:Math.round(clamp(b.cooldownMin,1,1440,30)),
       vol:{on:!!v.on,tf:VOL_TFS.includes(v.tf)?v.tf:(VOL_TFS.includes(tf)?tf:"1h"),len:Math.round(clamp(v.len,2,200,20)),mult:+clamp(v.mult,.1,20,1).toFixed(2)},
+      gate:b.gate!==false,
       flow:(f=>({tf:VOL_TFS.includes(f.tf)?f.tf:(VOL_TFS.includes(tf)?tf:"5m"),len:Math.round(clamp(f.len,2,200,20)),runOn:!!f.runOn,run:Math.round(clamp(f.run,2,12,3)),dOn:!!f.dOn,dmin:+clamp(f.dmin,-100,100,10).toFixed(1),oiOn:!!f.oiOn,oimin:+clamp(f.oimin,-50,500,2).toFixed(1)}))(b.flow||{}),
       channels:{telegram:b.channels?.telegram!==false,push:b.channels?.push!==false,whatsapp:!!b.channels?.whatsapp},golden:b.golden!==false,createdAt:Date.now()};
     if(r.maxMcap&&r.minMcap&&r.maxMcap<r.minMcap)throw Error("Max market cap must be larger than min market cap.");
@@ -124,7 +125,7 @@ export function createAlerts(ctx){
   function recordHit(it,r,at){
     if(!(it.price>0))return;
     const a=db.hits[it.symbol]||(db.hits[it.symbol]=[]);
-    a.push({t:at,p:it.price,tf:r.tf||"",rule:r.name||""});
+    a.push({t:at,p:it.price,tf:r.tf||"",rule:r.name||"",...(it.gate&&!it.gate.skipped&&!it.gate.ok?{held:1}:{})});
     if(a.length>HIT_PER)a.splice(0,a.length-HIT_PER);
   }
   function pruneHits(){
@@ -137,12 +138,12 @@ export function createAlerts(ctx){
   setInterval(()=>{try{pruneHits();}catch{}},3600000).unref?.();
   /* ---- Golden Watchlist: every coin an alert fires on is added the moment the alert fires (kept on the server, so it fills while you are away) ---- */
   const GOLD_MAX=300;let goldDirtyAt=0,goldSavedAt=0;
-  const goldPublic=()=>({list:db.golden,expireH:db.settings.goldenExpireH||0,now:Date.now()});
+  const goldPublic=()=>({list:db.golden,expireH:db.settings.goldenExpireH||0,gate:db.settings.gate||null,gateStat:db.gateStat,now:Date.now()});
   function addGolden(r,items){
     const now=Date.now();let changed=false;
     for(const it of items){if(!(it.price>0))continue;
       const e=db.golden.find(g=>g.symbol===it.symbol);
-      if(e){e.lastAt=now;e.count=(e.count||1)+1;e.lastRule=r.name;e.lastRsi=it.rsi;e.lastTf=r.tf;e.lastPrice=it.price;e.hi=Math.max(e.hi||0,it.price);e.lo=Math.min(e.lo||Infinity,it.price);}
+      if(e){e.lastAt=now;e.count=(e.count||1)+1;e.lastRule=r.name;e.lastRsi=it.rsi;e.lastTf=r.tf;e.lastPrice=it.price;e.hi=Math.max(e.hi||0,it.price);e.lo=Math.min(e.lo||Infinity,it.price);db.golden.splice(db.golden.indexOf(e),1);db.golden.unshift(e);}
       else db.golden.unshift({symbol:it.symbol,base:it.base,addedAt:now,lastAt:now,count:1,rule:r.name,tf:r.tf,dir:it.dir,rsi:it.rsi,price:it.price,hi:it.price,lo:it.price,lastRule:r.name,lastRsi:it.rsi,lastTf:r.tf,lastPrice:it.price});
       changed=true;}
     if(!changed)return;
@@ -194,19 +195,31 @@ export function createAlerts(ctx){
     if(!hits.length)return;
     hits.sort((a,b)=>(b.c.quoteVolume||0)-(a.c.quoteVolume||0));
     const items=hits.map(h=>({symbol:h.c.symbol,base:h.c.base,price:h.c.price,change24h:h.c.change24h,rsi:h.v,prev:h.p,dir:h.dir,tf:r.tf,level:r.level,volRatio:h.vol?+h.vol.ratio.toFixed(2):null,flow:h.flow?h.flow.txt:null,also:(h.also||[]).map(a=>({tf:a.tf,op:a.op,level:a.level,v:a.v}))}));
+    /* quality gate: only coins that look like the pumps Pump Lab learned from (score) and have independent confirmations (volume, delta, OI, funding) go to Telegram, push and the Golden list.
+       Everything else is still logged and still gets its green circle on the chart, marked "held back". A gate that cannot be evaluated lets the alert through (never silence by accident). */
+    const gc=db.settings.gate||{};
+    if(gc.on!==false&&r.gate!==false&&ctx.gate){
+      await Promise.all(items.map(async it=>{try{const c=coins().get(it.symbol),g=c?await ctx.gate(c):null;
+        if(!g||!g.hasModel||g.score==null){it.gate={ok:true,skipped:true};return;}
+        const why=[];if(g.score<gc.minScore)why.push("score "+g.score+" under "+gc.minScore);if(g.confirm<gc.minConfirm)why.push("only "+g.confirm+" of "+gc.minConfirm+" confirmations ("+(g.conf.join(", ")||"none")+")");
+        it.gate={ok:!why.length,score:g.score,confirm:g.confirm,conf:g.conf,why:why.join(" · ")};}catch(e){logErr(e);it.gate={ok:true,skipped:true};}}));
+    }
+    for(const it of items){if(it.gate&&!it.gate.skipped){if(it.gate.ok)db.gateStat.pass++;else db.gateStat.block++;}}
     for(const it of items.slice(0,40)){db.log.unshift({at:Date.now(),rule:r.name,...it});}
     db.log.length=Math.min(db.log.length,80);save();
     {const at=Date.now();for(const it of items)recordHit(it,r,at);}
-    if(r.golden!==false)addGolden(r,items);
-    broadcast("alert",{rule:r.name,tf:r.tf,items:items.slice(0,10),total:items.length});
-    const digest=items.length>3,texts=digest?[digestText(r,items)]:items.map(it=>oneText(r,it)),pushes=digest?[digestPush(r,items)]:items.map(it=>onePush(r,it));
+    const sent=items.filter(it=>!it.gate||it.gate.ok);
+    if(!sent.length)return;
+    if(r.golden!==false)addGolden(r,sent);
+    broadcast("alert",{rule:r.name,tf:r.tf,items:sent.slice(0,10),total:sent.length});
+    const digest=sent.length>3,texts=digest?[digestText(r,sent)]:sent.map(it=>oneText(r,it)),pushes=digest?[digestPush(r,sent)]:sent.map(it=>onePush(r,it));
     if(r.channels.telegram&&tgConfigured())(async()=>{for(const t of texts){try{await sendTelegram(t);}catch(e){logErr(e);}await sleep(500);}})();
     if(r.channels.whatsapp&&waConfigured())sendWhatsApp(texts[0]).catch(logErr);
     if(r.channels.push&&db.subs.length)(async()=>{for(const p of pushes){try{await sendPush(p);}catch(e){logErr(e);}}})();
   }
   const dirWord=it=>it.dir==="up"?"↑":"↓";
   function oneText(r,it){return["🔔 NORDVEX · "+it.base+"/USDT",it.tf+" RSI "+dirWord(it)+" "+it.level+"  →  "+it.rsi.toFixed(1),"Price "+fmtPrice(it.price)+" · 24h "+(it.change24h>=0?"+":"")+(+it.change24h||0).toFixed(2)+"%",
-    ...(it.also||[]).map(a=>"Also ✓ "+a.tf+" RSI "+a.v.toFixed(1)+(a.op==="above"?" ≥ ":" ≤ ")+a.level),it.flow?"Flow ✓ "+it.flow:null,it.volRatio!=null?"Volume ✓ "+r.vol.tf+" bar "+it.volRatio.toFixed(2)+"× its "+r.vol.len+"-bar average":null,"Rule: "+r.name,SITE?SITE+"/?coin="+it.symbol:null].filter(Boolean).join("\n");}
+    ...(it.also||[]).map(a=>"Also ✓ "+a.tf+" RSI "+a.v.toFixed(1)+(a.op==="above"?" ≥ ":" ≤ ")+a.level),it.flow?"Flow ✓ "+it.flow:null,it.gate&&!it.gate.skipped?"Quality ✓ Pump Lab "+it.gate.score+" · "+it.gate.conf.join(", "):null,it.volRatio!=null?"Volume ✓ "+r.vol.tf+" bar "+it.volRatio.toFixed(2)+"× its "+r.vol.len+"-bar average":null,"Rule: "+r.name,SITE?SITE+"/?coin="+it.symbol:null].filter(Boolean).join("\n");}
   function digestText(r,items){return["🔔 NORDVEX · "+items.length+" coins · "+r.name,...items.slice(0,25).map(it=>"• "+it.base+"  "+it.rsi.toFixed(1)+" "+dirWord(it)+"  "+fmtPrice(it.price)+(it.volRatio!=null?"  vol "+it.volRatio.toFixed(1)+"×":"")),items.length>25?"+ "+(items.length-25)+" more":null,SITE||null].filter(Boolean).join("\n");}
   const onePush=(r,it)=>({title:"NORDVEX · "+it.base+"/USDT",body:it.tf+" RSI "+dirWord(it)+" "+it.level+" → "+it.rsi.toFixed(1)+" · "+fmtPrice(it.price)+(it.also&&it.also.length?" · "+it.also.map(a=>a.tf+" "+a.v.toFixed(0)).join(", "):"")+(it.volRatio!=null?" · vol "+it.volRatio.toFixed(1)+"× avg":""),tag:r.id+":"+it.symbol,url:"/?coin="+it.symbol});
   const digestPush=(r,items)=>({title:"NORDVEX · "+items.length+" coins · "+r.name,body:items.slice(0,6).map(it=>it.base+" "+it.rsi.toFixed(0)).join(", ")+(items.length>6?" +"+(items.length-6)+" more":""),tag:r.id+":digest",url:"/"});
@@ -222,11 +235,13 @@ export function createAlerts(ctx){
     fails.delete(ip);next();
   }
   setInterval(()=>{const n=Date.now();for(const[k,v]of fails)if(n>v.reset)fails.delete(k);},60000).unref();
-  const status=()=>({settings:db.settings,rules:db.rules,log:db.log.slice(0,40),telegram:{configured:tgConfigured(),last:last.telegram},whatsapp:{configured:waConfigured(),last:last.whatsapp},push:{subscribers:db.subs.length,last:last.push,ok:pushOk},durable,ready:ready(),site:SITE});
+  const status=()=>({settings:db.settings,gateStat:db.gateStat,rules:db.rules,log:db.log.slice(0,40),telegram:{configured:tgConfigured(),last:last.telegram},whatsapp:{configured:waConfigured(),last:last.whatsapp},push:{subscribers:db.subs.length,last:last.push,ok:pushOk},durable,ready:ready(),site:SITE});
   app.get("/api/push/key",(_q,res)=>res.json({key:vapid.publicKey}));
   /* master switch (also driven by the "Futures only" toggle on the screener): applies to every alert */
   app.put("/api/alerts/settings",auth,(req,res)=>{const b=req.body||{};
     if("futuresOnly" in b)db.settings.futuresOnly=!!b.futuresOnly;
+    if(b.gate&&typeof b.gate==="object"){const g=db.settings.gate||{};db.settings.gate={on:b.gate.on!==undefined?!!b.gate.on:g.on!==false,minScore:Math.round(clamp(b.gate.minScore,0,100,g.minScore??85)),minConfirm:Math.round(clamp(b.gate.minConfirm,0,5,g.minConfirm??2))};}
+    if("source" in b)db.settings.source=b.source==="spot"?"spot":"futures";
     if("goldenExpireH" in b){const h=Number(b.goldenExpireH);db.settings.goldenExpireH=[0,24,72,168,720].includes(h)?h:0;trackGolden();}
     save();broadcast("settings",db.settings);res.json({ok:true,...status()});});
   /* Golden Watchlist: reading is public (same data the live alert pop-ups already broadcast); changing it needs the PIN */
@@ -262,7 +277,7 @@ export function createAlerts(ctx){
   }
   const tfLabel=r=>String(r.tf||"").toUpperCase();
   /* public, read-only: the time and price of every alert that fired on one coin (the chart draws them) */
-  app.get("/api/alerts/hits",(req,res)=>{const s=String(req.query.symbol||"").toUpperCase();if(!/^[A-Z0-9]{4,24}$/.test(s))return res.status(400).json({error:"Invalid symbol."});res.json({symbol:s,hits:(db.hits[s]||[]).map(h=>({t:h.t,p:h.p,tf:h.tf}))});});
+  app.get("/api/alerts/hits",(req,res)=>{const s=String(req.query.symbol||"").toUpperCase();if(!/^[A-Z0-9]{4,24}$/.test(s))return res.status(400).json({error:"Invalid symbol."});res.json({symbol:s,hits:(db.hits[s]||[]).map(h=>({t:h.t,p:h.p,tf:h.tf,held:!!h.held}))});});
   app.post("/api/alerts/rules",auth,(req,res)=>{try{if(db.rules.length>=30)throw Error("Maximum 30 alerts — delete one first.");const r=clean(req.body);db.rules.push(r);save();res.json({ok:true,rule:r,...status()});}catch(e){res.status(400).json({error:e.message});}});
   app.put("/api/alerts/rules/:id",auth,(req,res)=>{try{const i=db.rules.findIndex(r=>r.id===req.params.id);if(i<0)return res.status(404).json({error:"Alert not found."});const old=db.rules[i],b=req.body||{};
     /* a bare {enabled} body just toggles; anything else replaces the rule */
@@ -288,5 +303,5 @@ export function createAlerts(ctx){
     if(i>=0)db.subs[i]=rec;else{if(db.subs.length>=20)db.subs.shift();db.subs.push(rec);}save();res.json({ok:true,subscribers:db.subs.length});});
   app.post("/api/push/unsubscribe",auth,(req,res)=>{db.subs=db.subs.filter(x=>x.endpoint!==req.body?.endpoint);save();res.json({ok:true,subscribers:db.subs.length});});
 
-  return{evaluate,reseed,explain,status,settings:()=>db.settings,sendTelegram,auth,golden:()=>db.golden,hitsOf:s=>(db.hits[s]||[]).map(h=>({t:h.t,p:h.p,tf:h.tf}))};
+  return{evaluate,reseed,explain,status,settings:()=>db.settings,sendTelegram,auth,golden:()=>db.golden,hitsOf:s=>(db.hits[s]||[]).map(h=>({t:h.t,p:h.p,tf:h.tf,held:!!h.held,rule:h.rule}))};
 }

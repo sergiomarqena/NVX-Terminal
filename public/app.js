@@ -18,6 +18,16 @@ let futuresOnly=false;try{futuresOnly=localStorage.getItem("nvx-fut")==="1";}cat
 function paintFut(){const b=$("fut");if(!b)return;b.classList.toggle("on",futuresOnly);b.setAttribute("aria-pressed",String(futuresOnly));b.textContent=futuresOnly?"✓ Futures only":"Futures only";}
 function applyFutures(v){v=!!v;if(v===futuresOnly){paintFut();return;}futuresOnly=v;try{localStorage.setItem("nvx-fut",v?"1":"0");}catch{}paintFut();resetView();renderAll();}
 let serverCfg={};
+function paintSrc(){const b=$("src");if(!b)return;const f=(serverCfg.dataSource||"futures")!=="spot";b.classList.toggle("on",f);b.setAttribute("aria-pressed",String(f));b.textContent=f?"Data: Futures":"Data: Spot";}
+async function toggleSource(){
+  const to=(serverCfg.dataSource||"futures")==="spot"?"futures":"spot";let pin="";try{pin=localStorage.getItem("nvx-pin")||"";}catch{}
+  if(serverCfg.alertsLocked){note("Set ALERT_PIN on the server to switch the data source.");return;}
+  if(!pin){pin=(prompt("Enter your alert PIN once to switch the data source:")||"").trim();if(!pin)return;}
+  if(!confirm("Switch the whole screener to "+(to==="spot"?"SPOT":"FUTURES (USDT perpetuals)")+" data? The RSI history reloads for a few minutes.")) return;
+  try{const r=await fetch("/api/alerts/settings",{method:"PUT",headers:{"content-type":"application/json","x-alert-pin":pin},body:JSON.stringify({source:to})});
+    if(r.status===401){try{localStorage.removeItem("nvx-pin");}catch{}note("Wrong PIN — data source not changed.");return;}
+    if(!r.ok)throw Error("HTTP "+r.status);try{localStorage.setItem("nvx-pin",pin);}catch{}serverCfg.dataSource=to;paintSrc();note("Switching to "+to+" data — history reloading…");setTimeout(()=>location.reload(),1500);}
+  catch{note("Could not reach the server — data source not changed.");}}
 async function toggleFutures(){
   const want=!futuresOnly;let pin="";try{pin=localStorage.getItem("nvx-pin")||"";}catch{}
   if(serverCfg.alertsLocked){applyFutures(want);return;}                              // no alert PIN on the server: it can only be a view filter
@@ -162,7 +172,7 @@ function renderTable(){
   else if($("market").value.startsWith("oi"))list.sort((a,b)=>(a.oiRank||1e9)-(b.oiRank||1e9));
   const total=list.length,shown=list.slice(0,tableLimit),sc=k=>sk===k?" col-sorted":"";
   $("rows").innerHTML=shown.map((c,i)=>{const rsiCells=TF.map(tf=>{const v=c.rsis?.[tf];return '<td class="rsi-cell '+(v==null?"":cls(v))+sc("rsi:"+tf)+'">'+(v==null?"—":v.toFixed(1))+'<i><span style="width:'+(v||0)+'%"></span></i></td>';}).join("");return '<tr><td>'+(i+1)+'</td><td><div class="coin-cell" data-symbol="'+c.symbol+'"><button class="star '+(watchlist.has(c.symbol)?"on":"")+'" data-star="'+c.symbol+'">★</button><b>'+c.base+'</b><small>'+c.symbol+'</small></div></td><td class="price'+sc("price")+'">'+money(c.price)+'</td><td class="'+(c.change1h>=0?"pos":"neg")+sc("chg1h")+'">'+(c.change1h==null?"—":c.change1h.toFixed(2)+"%")+'</td><td class="'+(c.change24h>=0?"pos":"neg")+sc("chg24")+'">'+(c.change24h||0).toFixed(2)+'%</td><td class="'+sc("oi").trim()+'">'+(c.openInterest?"$"+fmt(c.openInterest):"—")+'</td><td class="'+sc("mcap").trim()+'">'+(c.mcap?"$"+fmt(c.mcap):"—")+"</td>"+rsiCells+"</tr>";}).join("")||'<tr><td colspan="16" class="empty">Waiting for RSI history or no coins match this filter.</td></tr>';
-  let meta=total+" live coins · 10 timeframes · MEXC Spot";
+  let meta=total+" live coins · 10 timeframes · MEXC "+((serverCfg.dataSource||"futures")==="spot"?"Spot":"Futures");
   if(sk){const col=COLS.find(c=>c.k===sk);meta+=" · sorted by "+col.t+(sortState.dir<0?" ▼ high→low":" ▲ low→high");}
   if(total>shown.length)meta+=" · showing "+shown.length;$("table-meta").textContent=meta;
   const more=$("more-rows");more.hidden=total<=shown.length;more.textContent="Show "+Math.min(100,total-shown.length)+" more";
@@ -191,10 +201,10 @@ document.querySelectorAll("[data-table]").forEach(b=>b.onclick=()=>{const k=b.da
 for(const id of["f-mcap","f-vol","f-chg"])$(id).onchange=()=>{readFilters();resetView();renderAll();savePrefs();};
 $("f-clear").onclick=()=>{$("f-mcap").value="any";$("f-vol").value="0";$("f-chg").value="any";readFilters();resetView();renderAll();savePrefs();};
 loadPrefs();renderHead();
-$("fut").onclick=toggleFutures;paintFut();
+$("fut").onclick=toggleFutures;paintFut();$("src").onclick=toggleSource;paintSrc();
 /* phones and installed web apps freeze background tabs: when the page comes back, or the feed went quiet, re-sync instead of showing stale/blank RSI */
 setInterval(()=>{if(ws&&ws.readyState===1&&Date.now()-lastMsg>45000)try{ws.close();}catch{}},10000);
 document.addEventListener("visibilitychange",()=>{if(document.hidden)return;if(!ws||ws.readyState>1)connect();if(Date.now()-lastMsg>20000||!ws||ws.readyState!==1){loadInitial().catch(()=>{});try{if(ws&&ws.readyState===1&&Date.now()-lastMsg>45000)ws.close();}catch{}}});
 addEventListener("online",()=>{if(!ws||ws.readyState>1)connect();loadInitial().catch(()=>{});});
-(async()=>{connect();try{const cfg=await fetch("/api/config").then(r=>r.json());serverCfg=cfg;checkBuild(cfg.build);if(typeof cfg.futuresOnly==="boolean")applyFutures(cfg.futuresOnly);fastCoins=cfg.fastCoins||{};await loadInitial();await loadHealth();setInterval(loadHealth,15000);
+(async()=>{connect();try{const cfg=await fetch("/api/config").then(r=>r.json());serverCfg=cfg;paintSrc();checkBuild(cfg.build);if(typeof cfg.futuresOnly==="boolean")applyFutures(cfg.futuresOnly);fastCoins=cfg.fastCoins||{};await loadInitial();await loadHealth();setInterval(loadHealth,15000);
   const want=(new URLSearchParams(location.search).get("coin")||"").toUpperCase();if(want&&coins.has(want)){openDetail(want);try{history.replaceState(null,"",location.pathname);}catch{}}}catch(e){setStatus("WAITING FOR DATA");$("scan-meta").textContent=e.message;setTimeout(loadInitial,5000);}})();

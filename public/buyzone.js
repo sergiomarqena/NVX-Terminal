@@ -316,6 +316,26 @@ $("gz-lab-save").onclick=async()=>{
 };
 $("gz-lab-reset").onclick=async()=>{if(!confirm("Forget everything the Pump Lab learned? It will have to run the backfill again."))return;const d=await call("DELETE","/api/pumplab/data");if(d)loadLab(true);};
 
+/* ---------- daily gainers scorecard ---------- */
+let GN=null,gnDay=0;
+const VERD={early:["EARLY","up","caught before most of the move"],mid:["MID","nu","caught after part of the move"],late:["LATE","dn","coin had already moved a lot, or little was left"],held:["HELD BACK","nu","alert fired but the quality gate held it back (not sent to Telegram/Golden)"],missed:["MISSED","dn","no alert fired on it"]};
+function renderGainers(){
+  const out=$("gz-gn-out");if(!out||!GN)return;
+  if(!GN.days.length){out.innerHTML='<p class="g-empty">No data yet. The scorecard fills as the market moves: every coin up 5%+ today is recorded.</p>';$("gz-gn-days").innerHTML="";return;}
+  gnDay=Math.min(gnDay,GN.days.length-1);const d=GN.days[gnDay];
+  $("gz-gn-days").innerHTML=GN.days.map((x,i)=>'<button class="btn'+(i===gnDay?' primary':'')+'" data-gd="'+i+'" type="button">'+(x.current?'Today':new Date(x.start).toLocaleDateString("en-GB",{timeZone:"Asia/Karachi",day:"numeric",month:"short"}))+'</button>').join("");
+  $("gz-gn-days").querySelectorAll("[data-gd]").forEach(b=>b.onclick=()=>{gnDay=+b.dataset.gd;renderGainers();});
+  const pc=v=>v==null?"—":(v>=0?"+":"")+v.toFixed(1)+"%";
+  out.innerHTML='<p class="gz-note"><b>'+esc(d.label)+'</b> (Pakistan time) · top '+d.total+' gainers · alert fired on <b>'+d.caught+'</b> · sent to Telegram/Golden <b>'+d.sent+'</b> · caught <b>EARLY</b> <b>'+d.early+'</b> · missed <b>'+(d.total-d.caught)+'</b>'+(d.current?' · day still running':'')+'</p>'+
+    '<div class="g-scroll"><table class="g-table"><thead><tr><th>Coin</th><th>Day peak</th><th>Verdict</th><th>First alert</th><th>Already moved at alert</th><th>Left to peak</th><th>Rule</th><th></th></tr></thead><tbody>'+
+    d.rows.map(r=>{const v=VERD[r.verdict]||VERD.missed;return'<tr data-sym="'+esc(r.symbol)+'"><td class="g-coin"><b>'+esc(r.base)+'</b></td><td class="pos">'+pc(r.peak)+'</td><td><span class="tg tg-'+v[1]+'" title="'+esc(v[2])+'">'+v[0]+'</span></td><td>'+(r.first?esc(clock(r.first.t))+(r.alerts>1?' <small>×'+r.alerts+'</small>':''):'—')+'</td><td>'+pc(r.done)+'</td><td>'+pc(r.left)+'</td><td>'+esc(r.first?r.first.rule:"")+'</td><td><button class="btn" data-why="'+esc(r.base)+'" type="button">Why?</button></td></tr>';}).join("")+'</tbody></table></div>'+
+    '<p class="gz-note">Peak = the best 24h change MEXC showed for the coin that day. "Already moved" = how far the coin was up from the day\'s start when the first alert fired; "left" = how much more it went after that. Past results do not guarantee future ones.</p>';
+  out.querySelectorAll("[data-why]").forEach(b=>b.onclick=()=>{$("gz-dg-q").value=b.dataset.why;runDiag();$("gz-dg-q").scrollIntoView({behavior:"smooth",block:"center"});});
+  out.querySelectorAll("tr[data-sym]").forEach(tr=>tr.onclick=e=>{if(e.target.closest("[data-why]"))return;if(typeof openDetail==="function")openDetail(tr.dataset.sym);});
+}
+async function loadGainers(){try{const r=await fetch("/api/gainers",{cache:"no-store"});if(r.ok){GN=await r.json();renderGainers();}}catch{}}
+loadGainers();setInterval(()=>{if(tab==="golden"&&!document.hidden)loadGainers();},60000);
+
 /* ---------- "Why wasn't this coin caught?" ---------- */
 function gateHtml(g){return'<li class="'+(g.ok?"ok":"no")+'"><span>'+(g.ok?"✓":"✗")+'</span><b>'+esc(g.name)+'</b><small>'+esc(g.detail||"")+'</small></li>';}
 async function runDiag(){
@@ -326,9 +346,13 @@ async function runDiag(){
     if(!r.ok)throw Error(d.error||"Could not check");
     if(!d.found){out.innerHTML='<p class="g-empty gz-rd-warm"><b>'+esc(d.symbol)+'</b> is not in the screener at all. '+esc(d.message||"")+(d.futuresContract?' It does have a MEXC futures contract, so it is a <b>futures-only coin</b>: the screener only follows spot pairs, so it can never alert on it.':'')+'</p>';return;}
     const rs=Object.entries(d.rsis||{}).filter(([,v])=>v!=null).map(([k,v])=>k.toUpperCase()+" "+v.toFixed(0)).join(" · ");
-    let h='<p class="gz-note"><b>'+esc(d.base)+'</b> · price '+px(d.price)+' · 24h volume $'+Math.round(d.volume/1000)+'K · '+(d.hasFutures?"has futures":"spot only")+(d.mcap?' · mcap $'+Math.round(d.mcap/1e6)+'M':'')+(d.oi1h!=null?' · OI 1h '+(d.oi1h>=0?"+":"")+d.oi1h+'%':'')+'<br>RSI now: '+esc(rs)+'<br>'+(d.golden?'On the Golden list (alerted '+d.golden.count+'×).':'Not on the Golden list.')+(d.hits&&d.hits.length?' Recent alerts: '+d.hits.map(x=>clock(x.t)).join(", ")+'.':' No alert has fired on it recently.')+'</p>';
+    let h='<p class="gz-note"><b>'+esc(d.base)+'</b> · price '+px(d.price)+' · 24h volume $'+Math.round(d.volume/1000)+'K · '+(d.hasFutures?"has futures":"spot only")+(d.mcap?' · mcap $'+Math.round(d.mcap/1e6)+'M':'')+(d.oi1h!=null?' · OI 1h '+(d.oi1h>=0?"+":"")+d.oi1h+'%':'')+(d.funding!=null?' · funding '+(d.funding>=0?'+':'')+d.funding.toFixed(3)+'%':'')+'<br>RSI now: '+esc(rs)+'<br>'+(d.golden?'On the Golden list (alerted '+d.golden.count+'×).':'Not on the Golden list.')+(d.hits&&d.hits.length?' Recent alerts: '+d.hits.map(x=>clock(x.t)).join(", ")+'.':' No alert has fired on it recently.')+'</p>';
     h+='<h3 class="gz-dg-h">Your alerts</h3>'+(d.alerts.length?d.alerts.map(a=>'<div class="gz-dg-rule"><b>'+esc(a.rule)+'</b> <small>'+esc(String(a.tf).toUpperCase())+' RSI '+esc(a.op)+' '+a.level+'</small>'+(a.blocks.length?'<ul class="gz-dg">'+a.blocks.map(x=>'<li class="no"><span>✗</span><b>'+esc(x)+'</b></li>').join("")+'</ul>':'<ul class="gz-dg"><li class="ok"><span>✓</span><b>Coin passes this alert\'s filters</b></li></ul>')+'<small class="gz-dg-note">'+esc(a.note||"")+'</small></div>').join(""):'<p class="muted">No alerts are set up.</p>');
     h+='<h3 class="gz-dg-h">Early Pump Radar</h3><ul class="gz-dg">'+d.radar.gates.map(gateHtml).join("")+'</ul>';
+    if(d.gate){const g=d.gate,gs=d.gateSettings||{};h+='<h3 class="gz-dg-h">Quality gate (Telegram + Golden)</h3><ul class="gz-dg">'+
+      (!g.hasModel?'<li class="no"><span>–</span><b>Pump Lab has no model yet</b><small>the gate lets everything through until the first backfill</small></li>':
+        gateHtml({ok:gs.on===false||(g.score!=null&&g.score>=gs.minScore),name:'Pump Lab score '+(g.score==null?'—':g.score),detail:'needs at least '+gs.minScore+(gs.on===false?' (gate is OFF)':'')})+
+        gateHtml({ok:gs.on===false||g.confirm>=gs.minConfirm,name:g.confirm+' confirmation'+(g.confirm===1?'':'s')+(g.conf&&g.conf.length?': '+g.conf.join(', '):''),detail:'needs at least '+gs.minConfirm+' of volume, delta, OI, funding, strength vs BTC'}))+'</ul>'+(g.tags&&g.tags.length?'<div class="tgs">'+tagHtml(g.tags,6)+'</div>':'');}
     out.innerHTML=h;
   }catch(e){out.innerHTML='<p class="g-empty gz-rd-warm">'+esc(e.message)+'</p>';}
 }

@@ -112,7 +112,9 @@ export function explain(model,f){
 }
 
 /* ---------- the service ---------- */
-export function createPumpLab({app,coins,get,klines,alerts,watch,ready,logErr,isBig}){
+export function createPumpLab({app,coins,get,rows,trades,klines,alerts,watch,ready,logErr,isBig}){
+  const rowsFn=rows||((s,iv,limit,end)=>get("/api/v3/klines?symbol="+s+"&interval="+iv+"&limit="+limit+(end?"&endTime="+end:""),3));
+  const tradesFn=trades||(async s=>{const r=await get("/api/v3/trades?symbol="+s+"&limit=1000",5);if(!Array.isArray(r)||!r.length)throw new Error("empty response");if(!("isBuyerMaker" in r[0])&&!("m" in r[0]))throw new Error("trade rows carry no buy/sell side");return{source:"MEXC spot trades",rows:r.map(x=>({t:+(x.time??x.T),q:+(x.quoteQty??0)||(+x.price*+x.qty)||0,buy:(x.isBuyerMaker??x.m)===false}))};});
   const DIR=process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH||path.join(process.cwd(),"data"),FILE=path.join(DIR,"pumplab.json");
   let db={settings:{...DEF},ev:[],ctl:[],eligible:0,runEv:0,model:null,report:null,lastRun:0,ver:VER,live:[]};
   try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={...db,...d,settings:{...DEF,...(d.settings||{})},ev:d.ev||[],ctl:d.ctl||[],live:d.live||[]};
@@ -125,7 +127,7 @@ export function createPumpLab({app,coins,get,klines,alerts,watch,ready,logErr,is
   async function history(symbol,pages){
     let rows=[],end=null;
     for(let p=0;p<pages;p++){
-      const rs=await get("/api/v3/klines?symbol="+symbol+"&interval=15m&limit=1000"+(end?"&endTime="+end:""),3);
+      const rs=await rowsFn(symbol,"15m",1000,end);
       if(!Array.isArray(rs)||!rs.length)break;
       rows=rs.concat(rows);end=Number(rs[0][0])-1;if(rs.length<900)break;
     }
@@ -213,17 +215,15 @@ export function createPumpLab({app,coins,get,klines,alerts,watch,ready,logErr,is
   async function realDelta(symbol){
     if(dstat.ok===false&&Date.now()-dstat.checkedAt<30*60000)return null;            // endpoint did not work: retry every 30 min only
     try{
-      const rows=await get("/api/v3/trades?symbol="+symbol+"&limit=1000",5);
-      if(!Array.isArray(rows)||!rows.length)throw new Error("empty response");
-      const r0=rows[0];if(!("isBuyerMaker" in r0)&&!("m" in r0))throw new Error("trade rows carry no buy/sell side");
+      const tr=await tradesFn(symbol),rows=tr.rows;
       const now=Date.now();let oldest=now,b5=0,s5=0,b15=0,s15=0;
       for(const x of rows){
-        const t=+(x.time??x.T);if(!(t>0))continue;oldest=Math.min(oldest,t);
-        const q=+(x.quoteQty??0)||(+x.price*+x.qty)||0,buy=(x.isBuyerMaker??x.m)===false,age=now-t;
+        const t=x.t;if(!(t>0))continue;oldest=Math.min(oldest,t);
+        const q=x.q,buy=x.buy,age=now-t;
         if(age<=15*60000){if(buy)b15+=q;else s15+=q;}
         if(age<=5*60000){if(buy)b5+=q;else s5+=q;}
       }
-      dstat={ok:true,error:null,checkedAt:now,source:"MEXC spot trades"};
+      dstat={ok:true,error:null,checkedAt:now,source:tr.source};
       const t5=b5+s5,t15=b15+s15;
       return{d5:t5>0?(b5-s5)/t5:null,d15:t15>0?(b15-s15)/t15:null,cov:Math.min(15,(now-oldest)/60000),v15:t15};
     }catch(e){dstat={ok:false,error:String(e.message).slice(0,140),checkedAt:Date.now(),source:"MEXC spot trades"};return null;}
@@ -233,7 +233,7 @@ export function createPumpLab({app,coins,get,klines,alerts,watch,ready,logErr,is
   const LIVE_MAX=15000,lastLog=new Map(),open=new Map();let liveSaved=0;
   for(const r of db.live){lastLog.set(r.s,Math.max(lastLog.get(r.s)||0,r.t));if(!r.done){if(!open.has(r.s))open.set(r.s,[]);open.get(r.s).push(r);}}
   function logRow(c,o,d){
-    const row={s:c.symbol,t:Date.now(),p:c.price,raw:r3(o.raw),f:o.f,oi1h:c.oi1h??null,oi4h:c.oi4h??null,d5:d&&d.d5!=null?r2(d.d5):null,d15:d&&d.d15!=null?r2(d.d15):null,pk:0,done:0};
+    const row={s:c.symbol,t:Date.now(),p:c.price,raw:r3(o.raw),f:o.f,oi1h:c.oi1h??null,oi4h:c.oi4h??null,fr:c.funding==null?null:r3(c.funding),d5:d&&d.d5!=null?r2(d.d5):null,d15:d&&d.d15!=null?r2(d.d15):null,pk:0,done:0};
     db.live.push(row);if(db.live.length>LIVE_MAX)db.live.splice(0,db.live.length-LIVE_MAX);
     if(!open.has(c.symbol))open.set(c.symbol,[]);open.get(c.symbol).push(row);
   }
@@ -251,7 +251,7 @@ export function createPumpLab({app,coins,get,klines,alerts,watch,ready,logErr,is
     const s=S(),rows=db.live.filter(r=>r.done),NEED=150;
     if(rows.length<NEED){db.forward={ok:false,rows:db.live.length,done:rows.length,need:NEED};return;}
     const hit=r=>r.pk>=s.pumpPct,pumps=rows.filter(hit).length,base=pumps/rows.length*100;
-    const defs=[["Volume vs its 20-bar average",r=>r.f[10]],["Candles in a row above the volume average",r=>r.f[11]],["20-bar volume average trend",r=>r.f[12]],["Estimated delta (6 candles)",r=>r.f[13]],["Real delta (15 min)",r=>r.d15],["OI change 1 h (%)",r=>r.oi1h],["OI change 4 h (%)",r=>r.oi4h],["Pump Lab raw score",r=>r.raw]];
+    const defs=[["Volume vs its 20-bar average",r=>r.f[10]],["Candles in a row above the volume average",r=>r.f[11]],["20-bar volume average trend",r=>r.f[12]],["Estimated delta (6 candles)",r=>r.f[13]],["Real delta (15 min)",r=>r.d15],["OI change 1 h (%)",r=>r.oi1h],["OI change 4 h (%)",r=>r.oi4h],["Funding rate (%)",r=>r.fr],["Pump Lab raw score",r=>r.raw]];
     const items=[];
     for(const[name,fn]of defs){
       const v=rows.map(r=>({x:fn(r),h:hit(r)})).filter(o=>o.x!=null&&Number.isFinite(o.x));if(v.length<100)continue;
@@ -274,8 +274,24 @@ export function createPumpLab({app,coins,get,klines,alerts,watch,ready,logErr,is
     if(dr!=null){if(dr>=.2)t.push({t:"Real buy delta +"+Math.round(dr*100)+"%",g:1});else if(dr<=-.2)t.push({t:"Real sell delta "+Math.round(dr*100)+"%",g:0});}
     else if(f[13]>=.25)t.push({t:"Buyers ahead (est.)",g:1});else if(f[13]<=-.25)t.push({t:"Sellers ahead (est.)",g:0});
     if(c&&c.oi1h!=null){if(c.oi1h>=2)t.push({t:"OI +"+c.oi1h.toFixed(1)+"% 1h",g:1});else if(c.oi1h<=-2)t.push({t:"OI "+c.oi1h.toFixed(1)+"% 1h",g:0});}
+    if(c&&c.funding!=null){if(c.funding<=-0.03)t.push({t:"Funding "+c.funding.toFixed(3)+"% (shorts paying)",g:1});else if(c.funding>=0.05)t.push({t:"Funding +"+c.funding.toFixed(3)+"% (longs crowded)",g:0});}
     t.push(f[7]>=3?{t:"Own strength vs BTC",g:1}:f[7]<=1?{t:"Moves with the market",g:null}:null);
-    return t.filter(Boolean).slice(0,5);
+    return t.filter(Boolean).slice(0,6);
+  }
+  /* quality gate: the live score of one coin plus how many independent confirmations it has right now (volume, delta, OI, funding, strength vs BTC) */
+  const drCache=new Map();
+  async function cachedDelta(sym){const h=drCache.get(sym);if(h&&Date.now()-h.at<90000)return h.v;let v=null;try{v=await realDelta(sym);}catch{}drCache.set(sym,{at:Date.now(),v});if(drCache.size>300)drCache.delete(drCache.keys().next().value);return v;}
+  async function gateInfo(c){
+    if(!db.model)return{hasModel:false};
+    let btcF=()=>null;try{const r=await klines("BTCUSDT","15m",260);const m=new Map(r.candles.map(x=>[x[0],x[4]]));btcF=t=>m.get(t)||null;}catch{}
+    const o=await scoreOne(c.symbol,btcF);if(!o||!o.f)return{hasModel:true,score:null,confirm:0,conf:[],tags:[]};
+    const dr=await cachedDelta(c.symbol),f=o.f,conf=[],d15=dr&&dr.d15!=null?dr.d15:null;
+    if(f[10]>=3||f[11]>=3||f[12]>=1.3)conf.push("volume");
+    if(d15!=null?d15>=.2:f[13]>=.25)conf.push("delta");
+    if(c.oi1h!=null&&c.oi1h>=2)conf.push("OI");
+    if(c.funding!=null&&c.funding<=-0.03)conf.push("funding");
+    if(f[7]>=3)conf.push("strength");
+    return{hasModel:true,score:o.score,confirm:conf.length,conf,tags:tagsFor({...o,dr:dr||undefined},c)};
   }
   const decorate=(o,c)=>o?{...o,tags:tagsFor(o,c||coins().get(o.symbol))}:o;
 
@@ -346,5 +362,5 @@ export function createPumpLab({app,coins,get,klines,alerts,watch,ready,logErr,is
     setInterval(()=>{try{analyseLive();}catch(e){logErr(e);}},30*60000);setTimeout(()=>{try{analyseLive();}catch(e){logErr(e);}},90000);setTimeout(()=>{if(S().enabled)scanBoard().catch(logErr);},60000);
   }
   const boot=Date.now();
-  return{start,backfill,scoreMany,scanBoard,analyseLive,realDelta,flush:()=>{try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(FILE,JSON.stringify(db));}catch{}},db:()=>db};
+  return{start,backfill,gateInfo,scoreMany,scanBoard,analyseLive,realDelta,flush:()=>{try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(FILE,JSON.stringify(db));}catch{}},db:()=>db};
 }

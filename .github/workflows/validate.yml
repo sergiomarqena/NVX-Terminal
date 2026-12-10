@@ -22,6 +22,7 @@ jobs:
       - run: node --check buyzone.js
       - run: node --check radar.js
       - run: node --check pumplab.js
+      - run: node --check gainers.js
       - run: node --check public/fx.js
       - run: node --check public/hd.js
       - run: node --check public/timeline.js

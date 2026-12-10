@@ -41,7 +41,8 @@ function drawHits(){
   try{
     if(!hs.length){cSeries.setMarkers([]);if(hLine)hLine.setData([]);return;}
     const seen=new Set(),mk=[];
-    for(const h of hs){const s=candleOf(h.t);if(s==null||seen.has(s))continue;seen.add(s);mk.push({time:s,position:"inBar",shape:"circle",color:GREEN,size:2});}
+    const held=new Map();for(const h of hs){const s=candleOf(h.t);if(s==null)continue;held.set(s,(held.has(s)?held.get(s):true)&&!!h.held);}
+    for(const[s,hd]of[...held].sort((a,b)=>a[0]-b[0])){seen.add(s);mk.push({time:s,position:"inBar",shape:"circle",color:hd?"#7f8ea3":GREEN,size:2});}
     cSeries.setMarkers(mk);
     if(!hLine)hLine=priceChart.addLineSeries({color:GREEN,lineWidth:2,priceLineVisible:false,lastValueVisible:true,crosshairMarkerVisible:false,title:"alert"});
     const p0=hs[0].p,from=candleOf(hs[0].t)??t0;
