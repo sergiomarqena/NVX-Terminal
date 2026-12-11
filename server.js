@@ -41,7 +41,7 @@ const state={status:"BOOTING",coins:new Map(),universe:[],lastUpdate:0,liveMarke
   oi:{contracts:0,matched:0,updatedAt:0},progress:{loaded:0,total:0,percent:0}};
 const clients=wss.clients,inflight=new Set(),retryAt=new Map(),seen=new Set(),newListings=[];
 let universeReady=false;
-let backoffUntil=0,dirty=false,contractMeta=new Map(),contractInfo=new Map(),spotSet=null,spotAt=0,curSrc=null,fBackoff=0,fNext=0;
+let lastContractsTry=0,backoffUntil=0,dirty=false,contractMeta=new Map(),contractInfo=new Map(),spotSet=null,spotAt=0,curSrc=null,fBackoff=0,fNext=0;
 const fut={ok:0,fail:0,lastErr:"",shape:""};                                       // futures candle health: lets the server fall back to spot if the futures candle API never works
 
 /* Every deploy gets a BUILD id. index.html is served fresh (never cached) with that id on every script/style URL, so a browser
@@ -140,6 +140,11 @@ const timeline=()=>({now:Date.now(),build:BUILD,since:trackSince,events:listEven
 /* source: MEXC futures (USDT perpetuals, default) or MEXC spot. Symbols keep the BTCUSDT style in both modes so every other module works unchanged. */
 let forceSpot=false;
 const SRC=()=>{if(forceSpot)return"spot";try{return alerts.settings().source==="spot"?"spot":"futures";}catch{return"futures";}};
+/* stock perpetuals (NVOSTOCK, WATSTOCK ...) and forex pairs are not crypto: left out of the screener, Pump Lab and alerts. Real coins and new listings are never touched (stocks match by name ending in STOCK, forex by exact currency code). SCREENER_EXCLUDE adds more names. */
+const FIAT=new Set(["EUR","GBP","JPY","AUD","CAD","CHF","NZD","CNH","CNY","TRY","BRL","RUB","MXN","SGD","HKD","KRW","INR","ZAR","SEK","NOK","DKK","PLN","THB","IDR","PHP","TWD","ILS","AED","SAR","CZK","HUF"]);
+const EXTRA_EX=new Set(String(process.env.SCREENER_EXCLUDE||"").toUpperCase().split(/[,\s]+/).filter(Boolean));
+const nonCrypto=base=>{const b=String(base||"").toUpperCase();return /STOCK$/.test(b)||FIAT.has(b)||EXTRA_EX.has(b);};
+let excludedNames=[];
 const MULT=/^(1000000|100000|10000|1000|1M)(?=[A-Z])/;
 async function spotUniverse(){
   const info=await get("/api/v3/exchangeInfo",10),tickers=await get("/api/v3/ticker/24hr",40),stats=new Map(tickers.map(t=>[t.symbol,t])),
@@ -149,12 +154,14 @@ async function spotUniverse(){
 /* one call returns every perpetual: price, 24h change (the same figure MEXC's own gainers list shows), turnover in USDT, funding rate */
 async function futRows(){
   if(!contractInfo.size)await refreshContracts();
-  const rows=await futGet("/api/v1/contract/ticker"),arr=Array.isArray(rows)?rows:rows?[rows]:[],out=[];
-  for(const r of arr){const sym=String(r.symbol||""),info=contractInfo.get(sym);if(!info)continue;const price=num(r.lastPrice);if(!(price>0))continue;
+  const rows=await futGet("/api/v1/contract/ticker"),arr=Array.isArray(rows)?rows:rows?[rows]:[],out=[],ex=[];
+  /* a brand-new listing is missing from the contract list: reload it (at most once a minute) so new coins show up within one universe refresh instead of up to an hour later */
+  if(arr.some(r=>r.symbol&&!contractInfo.has(r.symbol))&&Date.now()-lastContractsTry>60000){lastContractsTry=Date.now();try{await refreshContracts();}catch(e){logErr(e);}}
+  for(const r of arr){const sym=String(r.symbol||""),info=contractInfo.get(sym);if(!info)continue;if(nonCrypto(info.base)){ex.push(info.base);continue;}const price=num(r.lastPrice);if(!(price>0))continue;
     const m=info.base.match(MULT),mult=m?(m[1]==="1M"?1e6:Number(m[1])):1;
     out.push({symbol:sym.replace("_",""),base:info.base,mbase:m?info.base.slice(m[1].length):info.base,mult,fsym:sym,price,change24h:num(r.riseFallRate)*100,
       quoteVolume:num(r.amount24)||num(r.volume24)*info.size*price,high24h:num(r.high24Price),low24h:num(r.lower24Price),funding:r.fundingRate==null?null:num(r.fundingRate)*100,hasFutures:true});}
-  return out;}
+  excludedNames=ex.sort();return out;}
 async function futUniverse(){
   const rows=await futRows();
   if(!spotSet||Date.now()-spotAt>30*60000){try{const info=await get("/api/v3/exchangeInfo",10);spotSet=new Set(info.symbols.filter(s=>s.quoteAsset==="USDT").map(s=>s.symbol));spotAt=Date.now();}catch(e){spotAt=Date.now()-25*60000;logErr(e);}}
@@ -263,7 +270,7 @@ app.get("/api/diag",async(req,res)=>{
   res.json({gate,gateSettings:alerts.settings().gate||null,funding:c.funding??null,symbol:sym,found:true,base:c.base,price:c.price,volume:c.quoteVolume||0,mcap:c.mcap||null,hasFutures:!!c.hasFutures,oi1h:c.oi1h??null,oi4h:c.oi4h??null,rsis:snap.rsis,
     golden:gold?{addedAt:gold.addedAt,count:gold.count||1}:null,hits:alerts.hitsOf(sym).slice(-8),alerts:alerts.explain(c),radar:radar.explain(c),warm:state.status});
 });
-app.get("/api/health",(_q,res)=>res.json({ok:true,service:"NORDVEX RSI Screener",status:state.status,coins:state.coins.size,listed:state.universe.length,liveMarkets:state.liveMarkets,progress:state.progress,openInterest:state.oi,newListings:newListings.slice(-5),rateLimit:{weightPerSecond:RATE,backoffSeconds:Math.max(0,Math.ceil((backoffUntil-Date.now())/1000))},refresh:"ticker every 15s drives live RSI; candles re-fetched on close (exact 1m/5m candles for the top "+FAST["1m"]+"/"+FAST["5m"]+" coins, ticker-built for the rest)",errors:state.errors.slice(-4),updatedAt:state.lastUpdate,source:"MEXC Spot + Futures public REST"}));
+app.get("/api/health",(_q,res)=>res.json({ok:true,excludedNonCrypto:{count:excludedNames.length,names:excludedNames.slice(0,200)},service:"NORDVEX RSI Screener",status:state.status,coins:state.coins.size,listed:state.universe.length,liveMarkets:state.liveMarkets,progress:state.progress,openInterest:state.oi,newListings:newListings.slice(-5),rateLimit:{weightPerSecond:RATE,backoffSeconds:Math.max(0,Math.ceil((backoffUntil-Date.now())/1000))},refresh:"ticker every 15s drives live RSI; candles re-fetched on close (exact 1m/5m candles for the top "+FAST["1m"]+"/"+FAST["5m"]+" coins, ticker-built for the rest)",errors:state.errors.slice(-4),updatedAt:state.lastUpdate,source:"MEXC Spot + Futures public REST"}));
 app.get("/api/config",(_q,res)=>res.json({telegramConfigured:!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID),alertsLocked:!process.env.ALERT_PIN,whatsappConfigured:!!(process.env.WHATSAPP_ACCESS_TOKEN&&process.env.WHATSAPP_PHONE_NUMBER_ID&&process.env.WHATSAPP_TO),timeframes:TF,coinLimit:Number.isFinite(MAX_COINS)?MAX_COINS:"all",fastCoins:FAST,source:curSrc==="spot"?"MEXC Spot":"MEXC Futures (USDT perpetuals)",dataSource:curSrc,fallback:forceSpot,build:BUILD,futuresOnly:!!alerts.settings().futuresOnly}));
 app.get("/api/timeline",(_q,res)=>res.json(timeline()));
 /* hover card: change of the running candle vs the previous close, and how much its RSI moved, for one timeframe (computed on demand, so it costs nothing until someone hovers) */
