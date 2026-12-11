@@ -44,3 +44,5 @@ body.hd-on{overflow:hidden}
 .hd-fp input{width:100%;box-sizing:border-box;padding:6px 8px;background:#0a1118;border:1px solid rgba(255,255,255,.2);border-radius:6px;color:#e6edf8;font:inherit;font-size:12px}
 .hd-reset{width:100%;margin-top:12px;padding:6px;border-radius:6px;border:1px solid rgba(255,255,255,.2);background:transparent;color:#a9b8d0;font:inherit;cursor:pointer}.hd-reset:hover{border-color:var(--hd);color:var(--hd)}
 @media(max-width:650px){.hd-fp{left:10px;right:10px;width:auto;top:auto;bottom:96px;max-height:52vh}}
+.hd-zl{color:#8ea0bb!important;letter-spacing:.1em}
+#hd-cv{touch-action:none}
