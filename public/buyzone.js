@@ -358,6 +358,12 @@ async function runDiag(){
 }
 $("gz-dg-go").onclick=runDiag;$("gz-dg-q").addEventListener("keydown",e=>{if(e.key==="Enter")runDiag();});
 
+/* Golden sub-tabs */
+const gzEl=$("gz"),gzBtns=[...document.querySelectorAll("[data-gzt-go]")];
+function gzGo(k,save=true){if(!gzBtns.some(x=>x.dataset.gztGo===k))k="buy";gzEl.dataset.t=k;gzBtns.forEach(x=>{const on=x.dataset.gztGo===k;x.classList.toggle("on",on);x.setAttribute("aria-selected",on);});if(save){try{localStorage.setItem("nvx-gztab",k);}catch{}}}
+gzBtns.forEach(x=>x.onclick=()=>{gzGo(x.dataset.gztGo);const t=$("gz-tabs");if(t&&t.getBoundingClientRect().top<-2)t.scrollIntoView({block:"start"});});
+function gzBadges(){const set=(id,n)=>{const e=$(id);if(!e)return;e.hidden=!n;e.textContent=n||"";};set("gzt-radar",document.querySelectorAll("#gz-rd-body tbody tr").length);set("gzt-buy",document.querySelectorAll("#gz-body tbody tr.s-BUY").length);}
+let gz0="buy";try{gz0=localStorage.getItem("nvx-gztab")||"buy";}catch{}gzGo(gz0,false);setInterval(gzBadges,3000);setTimeout(gzBadges,1500);
 window.NvxBZ={onPush(d){load();},onRadar(d){load();}};
 let init="screener";try{init=location.hash==="#golden"?"golden":localStorage.getItem("nvx-tab")||"screener";}catch{}
 setTab(init,false);load();
