@@ -30,6 +30,7 @@ jobs:
       - run: node --check public/hover.js
       - run: node --check public/theme.js
       - run: node --check public/buyzone.js
+      - run: node --check public/tvchart.js
       - run: node --check public/alerts.js
       - run: node --check public/pwa.js
       - run: node --check public/sw.js

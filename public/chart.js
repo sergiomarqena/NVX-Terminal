@@ -51,7 +51,7 @@ function drawHits(){
 }
 function destroy(){clearInterval(timer);timer=null;token++;for(const c of[priceChart,rsiChart]){try{c&&c.remove();}catch{}}priceChart=rsiChart=cSeries=vSeries=mSeries=rSeries=null;lastTime=0;cache=[];hLine=null;hits=[];hitsSym="";}
 function build(box){
-  box.innerHTML='<div class="chart-bar"><b id="chart-title"></b><span class="vma"><i></i><label>Vol MA <input id="vma-len" type="number" inputmode="numeric" min="2" max="200" value="'+volLen+'"></label><span id="vma-val"></span></span><span class="ivs">'+IVS.map(v=>'<button class="iv" data-iv="'+v+'">'+v+"</button>").join("")+'</span></div><div class="chart-wrap"><div id="chart-price"></div><div id="chart-rsi"></div><div class="chart-msg" id="chart-msg">Loading chart…</div></div>';
+  box.innerHTML='<div class="chart-bar"><b id="chart-title"></b><button type="button" class="iv" id="chart-full" title="Open this coin in the full Chart tab" style="margin-left:6px">↗ Full chart</button><span class="vma"><i></i><label>Vol MA <input id="vma-len" type="number" inputmode="numeric" min="2" max="200" value="'+volLen+'"></label><span id="vma-val"></span></span><span class="ivs">'+IVS.map(v=>'<button class="iv" data-iv="'+v+'">'+v+"</button>").join("")+'</span></div><div class="chart-wrap"><div id="chart-price"></div><div id="chart-rsi"></div><div class="chart-msg" id="chart-msg">Loading chart…</div></div>';
   const pe=box.querySelector("#chart-price"),re=box.querySelector("#chart-rsi"),L=window.LightweightCharts;
   priceChart=L.createChart(pe,{...baseOpts(),timeScale:{...baseOpts().timeScale,visible:false}});
   cSeries=priceChart.addCandlestickSeries({upColor:UP,downColor:DOWN,borderUpColor:UP,borderDownColor:DOWN,wickUpColor:UP,wickDownColor:DOWN,priceLineColor:"#7f8da1"});
@@ -64,6 +64,7 @@ function build(box){
   link(priceChart,rsiChart);link(rsiChart,priceChart);
   const vin=box.querySelector("#vma-len");vin.onchange=()=>{volLen=Math.min(200,Math.max(2,Math.round(Number(vin.value))||20));vin.value=volLen;try{localStorage.setItem("nvx-vol-ma",String(volLen));}catch{}if(mSeries&&cache.length){mSeries.setData(smaData(cache,volLen));legend();}};
   box.querySelectorAll(".iv").forEach(b=>b.onclick=()=>{manual=b.dataset.iv;try{localStorage.setItem("nvx-chart-iv",manual);}catch{}interval=manual;mark();load(true);});
+  const fb=box.querySelector("#chart-full");if(fb){fb.classList.remove("iv");fb.onclick=()=>{if(window.NvxTV)NvxTV.open(symbol,interval);};}
   mark();
 }
 function mark(){document.querySelectorAll("#chart-box .iv").forEach(b=>b.classList.toggle("on",b.dataset.iv===interval));const t=document.getElementById("chart-title");if(t)t.textContent=(symbol||"").replace(/USDT$/,"")+"/USDT · "+interval.toUpperCase();}
