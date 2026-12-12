@@ -306,3 +306,7 @@ body.tab-chart .subbar,body.tab-chart #scr-main{display:none}
 }
 
 @media(max-width:700px){html body.tab-golden .topbar,html body.tab-chart .topbar{position:static}}
+
+/* Golden tabs: tables use the whole screen height (header stays put, rows scroll) instead of a small 340px box */
+.gz .g-scroll{max-height:calc(100vh - var(--topH,0px) - 230px)}
+@media(max-width:700px){.gz .g-scroll{max-height:calc(100dvh - 200px)}}
