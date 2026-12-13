@@ -303,5 +303,5 @@ export function createAlerts(ctx){
     if(i>=0)db.subs[i]=rec;else{if(db.subs.length>=20)db.subs.shift();db.subs.push(rec);}save();res.json({ok:true,subscribers:db.subs.length});});
   app.post("/api/push/unsubscribe",auth,(req,res)=>{db.subs=db.subs.filter(x=>x.endpoint!==req.body?.endpoint);save();res.json({ok:true,subscribers:db.subs.length});});
 
-  return{evaluate,reseed,explain,status,settings:()=>db.settings,sendTelegram,auth,golden:()=>db.golden,hitsOf:s=>(db.hits[s]||[]).map(h=>({t:h.t,p:h.p,tf:h.tf,held:!!h.held,rule:h.rule}))};
+  return{evaluate,reseed,explain,status,settings:()=>db.settings,sendTelegram,auth,golden:()=>db.golden,allHits:()=>db.hits,hitsOf:s=>(db.hits[s]||[]).map(h=>({t:h.t,p:h.p,tf:h.tf,held:!!h.held,rule:h.rule}))};
 }

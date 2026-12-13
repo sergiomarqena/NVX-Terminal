@@ -250,7 +250,7 @@ td .gz-in{color:#19c992;font-weight:800;font-size:9px}
 .gz-tabs b{background:#19c992;color:#04251c;border-radius:10px;padding:2px 7px;font-size:11px}
 .gz-tabs b[hidden]{display:none}
 .gz[data-t] [data-gzt]{display:none}
-.gz[data-t="buy"] [data-gzt="buy"],.gz[data-t="radar"] [data-gzt="radar"],.gz[data-t="lab"] [data-gzt="lab"],.gz[data-t="score"] [data-gzt="score"],.gz[data-t="why"] [data-gzt="why"]{display:block}
+.gz[data-t="buy"] [data-gzt="buy"],.gz[data-t="radar"] [data-gzt="radar"],.gz[data-t="lab"] [data-gzt="lab"],.gz[data-t="score"] [data-gzt="score"],.gz[data-t="why"] [data-gzt="why"],.gz[data-t="hunt"] [data-gzt="hunt"]{display:block}
 @media(max-width:650px){.gz-tabs{margin:0 -4px;padding:6px;gap:4px}.gz-tabs button{padding:0 13px;font-size:12.5px}}
 
 /* Chart tab (tvchart.js): TradingView-style chart with a customisable theme */
@@ -310,3 +310,12 @@ body.tab-chart .subbar,body.tab-chart #scr-main{display:none}
 /* Golden tabs: tables use the whole screen height (header stays put, rows scroll) instead of a small 340px box */
 .gz .g-scroll{max-height:calc(100vh - var(--topH,0px) - 230px)}
 @media(max-width:700px){.gz .g-scroll{max-height:calc(100dvh - 200px)}}
+
+/* Hunt report */
+.gz-hn-in{font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:6px}.gz-hn-in input{width:56px;padding:7px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--text)}
+.gz-hn-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:8px 0 14px}.gz-hn-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel2)}
+.gz-hn-card b{display:block;font-size:22px}.gz-hn-card span{font-size:12px;color:var(--muted)}.gz-hn-card.good b{color:#19d68f}.gz-hn-card.fiz b{color:#ff6b88}
+.gz-hn-chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 12px}.gz-hn-chips .tg{font-size:12px}
+.gz-hn-box{border:1px solid #8a7020;background:rgba(255,215,94,.07);border-radius:10px;padding:12px 14px;margin:10px 0;font-size:13px;line-height:1.6}.gz-hn-box b{color:#ffd75e}
+.gz-hn-bar{height:8px;border-radius:5px;background:var(--line);overflow:hidden;margin:6px 0}.gz-hn-bar i{display:block;height:100%;background:#2868f5}
+@media(max-width:650px){.gz-hn-grid{grid-template-columns:1fr}}

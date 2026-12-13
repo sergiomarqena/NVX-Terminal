@@ -343,6 +343,40 @@ function renderGainers(){
 async function loadGainers(){try{const r=await fetch("/api/gainers",{cache:"no-store"});if(r.ok){GN=await r.json();renderGainers();}}catch{}}
 loadGainers();setInterval(()=>{if(tab==="golden"&&!document.hidden)loadGainers();},60000);
 
+/* ---------- Hunt report ---------- */
+let HN=null,hnTimer=null;
+const hnPct=v=>v==null?"—":(v>=0?"+":"")+v.toFixed(1)+"%";
+function hnRender(){
+  const out=$("gz-hn-out");if(!out||!HN)return;const r=HN.report,s=HN.status;
+  const run=s.running?'<div class="gz-hn-bar"><i style="width:'+Math.round((s.done/Math.max(1,s.total))*100)+'%"></i></div><p class="gz-note">Measuring alerts… '+s.done+' / '+s.total+'</p>':"";
+  if(!r.total){out.innerHTML=run+'<p class="g-empty">'+(s.running?"":"Nothing measured yet. Press “Measure now”.")+'</p>';return;}
+  const m=r.matrix,tot=k=>m.sent[k]+m.held[k],card=(cls,t,k)=>'<div class="gz-hn-card '+cls+'"><span>'+t+'</span><b>'+tot(k)+'</b><span>sent '+m.sent[k]+' · held back '+m.held[k]+'</span></div>';
+  const chips=(a,cls)=>a.length?a.map(x=>'<span class="tg tg-'+cls+'" title="'+esc(x.rule)+' · '+new Date(x.t).toLocaleString("en-GB",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})+'">'+esc(x.sym)+' '+hnPct(x.peak)+'</span>').join(""):'<span class="muted">none</span>';
+  let h=run+'<p class="gz-note"><b>'+r.mature+'</b> of '+(s.hits||r.total)+' remembered alerts measured ('+r.pending+' still too fresh to judge, the rest had no candle data). Good = coin went up <b>'+r.good+'%+</b> within 4 h after the alert · fizool = under <b>'+r.fiz+'%</b>.</p>'+
+    '<div class="gz-hn-grid">'+card("good","Good alerts","good")+card("","In the middle","mid")+card("fiz","Fizool alerts","fiz")+'</div>'+
+    '<p class="gz-note"><b>What the quality gate did:</b> of the good alerts it let through <b>'+m.sent.good+'</b> and held back <b>'+m.held.good+'</b>; of the fizool alerts it let through <b>'+m.sent.fiz+'</b> and held back <b>'+m.held.fiz+'</b>. '+
+    (r.nGood?'Good alerts sent: <b>'+Math.round(m.sent.good/r.nGood*100)+'%</b> · fizool held back: <b>'+(r.nFiz?Math.round(m.held.fiz/r.nFiz*100):0)+'%</b>.':'')+'</p>'+
+    '<p class="gz-note"><b>Good coins the gate held back</b> (biggest first)</p><div class="gz-hn-chips">'+chips(r.examples.goodHeld,"up")+'</div>'+
+    '<p class="gz-note"><b>Fizool coins that were sent to you</b> (newest first)</p><div class="gz-hn-chips">'+chips(r.examples.fizSent,"dn")+'</div>';
+  h+='<div class="g-scroll"><table class="g-table gz-stat"><thead><tr><th>Alert</th><th>Measured</th><th>Good</th><th>Fizool</th><th>Median best</th><th>Held back</th></tr></thead><tbody>'+
+    r.rules.map(x=>'<tr><td><b>'+esc(x.rule)+'</b></td><td>'+x.n+'</td><td class="pos">'+x.good+' ('+Math.round(x.good/x.n*100)+'%)</td><td class="neg">'+x.fiz+' ('+Math.round(x.fiz/x.n*100)+'%)</td><td>'+hnPct(x.medPeak)+'</td><td>'+x.held+'</td></tr>').join("")+'</tbody></table></div>';
+  if(!r.enough)h+='<p class="gz-note">Not enough good and fizool alerts yet to look for filters (needs about 8 of each). Keep alerts running and press “Measure now” again tomorrow.</p>';
+  else{
+    if(r.combo){const c=r.combo,txt=f=>'<b>'+esc(f.label)+'</b> '+(f.dir==="ge"?"at least ":"at most ")+'<b>'+f.t+'</b>';
+      h+='<div class="gz-hn-box"><b>Simplest filter that fits your alerts:</b> keep an alert only if '+c.filters.map(txt).join(" <b>and</b> ")+'.<br>It would have kept <b>'+c.goodKeep+'%</b> of the good alerts and dropped <b>'+c.fizOut+'%</b> of the fizool ones. Share of good alerts among what you see: <b>'+c.precBefore+'% → '+c.precAfter+'%</b>, fizool: <b>'+c.fizBefore+'% → '+c.fizAfter+'%</b> ('+c.kept+' of '+c.of+' alerts would remain).<br><small>Measured on past alerts only, so it may fit them too well. Treat it as a hint and let it run for a few more days before relying on it.</small></div>';}
+    h+='<p class="gz-note"><b>What separates good from fizool, feature by feature</b> (best single cut each)</p><div class="g-scroll"><table class="g-table gz-stat"><thead><tr><th>Feature measured just before the alert</th><th>Rule</th><th>Keeps good</th><th>Drops fizool</th></tr></thead><tbody>'+
+      r.feats.map(x=>'<tr><td>'+esc(x.label)+'</td><td>'+(x.dir==="ge"?"≥ ":"≤ ")+'<b>'+x.t+'</b></td><td class="pos">'+x.goodKeep+'%</td><td class="neg">'+x.fizOut+'%</td></tr>').join("")+'</tbody></table></div>';
+  }
+  out.innerHTML=h;
+}
+async function hnLoad(run){
+  try{const g=Math.max(2,+$("gz-hn-g").value||8),f=Math.max(.5,+$("gz-hn-f").value||2),r=await fetch("/api/hunt?good="+g+"&fiz="+f+(run?"&run=1":""),{cache:"no-store"});if(!r.ok)return;HN=await r.json();hnRender();
+    clearTimeout(hnTimer);if(HN.status.running)hnTimer=setTimeout(()=>hnLoad(false),2500);}catch{}
+}
+$("gz-hn-run")&&($("gz-hn-run").onclick=()=>hnLoad(true));
+["gz-hn-g","gz-hn-f"].forEach(i=>$(i)&&$(i).addEventListener("change",()=>hnLoad(false)));
+document.addEventListener("click",e=>{const b=e.target.closest("[data-gzt-go=hunt]");if(b&&!HN)hnLoad(false);});
+
 /* ---------- "Why wasn't this coin caught?" ---------- */
 function gateHtml(g){return'<li class="'+(g.ok?"ok":"no")+'"><span>'+(g.ok?"✓":"✗")+'</span><b>'+esc(g.name)+'</b><small>'+esc(g.detail||"")+'</small></li>';}
 async function runDiag(){
