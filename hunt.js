@@ -179,15 +179,17 @@ export function buildReport(recs,{good=8,fiz=2}={}){
 export function createHunt({app,coins,alerts,fetchRows,logErr,settings}){
   const DIR=process.env.DATA_DIR||"./data",FILE=DIR+"/hunt.json";
   let db={recs:{},model:null};try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));if(d&&d.recs)db={model:null,...d};}catch{}
-  const st={running:false,done:0,total:0,startedAt:0,finishedAt:0,error:"",lastRun:0};
+  const st={running:false,done:0,total:0,failed:0,lastErr:"",startedAt:0,finishedAt:0,error:"",lastRun:0};
+  const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(Error("no answer from MEXC in "+Math.round(ms/1000)+"s")),ms))]);
   const save=()=>{try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(FILE+".tmp",JSON.stringify(db));fs.renameSync(FILE+".tmp",FILE);}catch(e){logErr(e);}};
   const cfg=()=>{const s=(settings&&settings())||{},l=s.learn||{};return{on:l.on!==false,target:Math.min(95,Math.max(30,+l.target||60)),good:Math.min(50,Math.max(2,+l.good||8)),fiz:Math.min(20,Math.max(.5,+l.fiz||2))};};
   function retrain(){
     try{const c=cfg(),m=learn(Object.values(db.recs),{good:c.good,fiz:c.fiz,target:c.target});db.model=m;save();return m;}catch(e){logErr(e);return null;}
   }
   async function run(limit=MAX_RUN){
+    if(st.running&&Date.now()-st.startedAt>20*60000)st.running=false;   /* a stuck run never blocks the next one */
     if(st.running||Date.now()-st.lastRun<MIN_RUN_GAP)return;
-    st.running=true;st.done=0;st.error="";st.startedAt=Date.now();st.lastRun=Date.now();
+    st.running=true;st.done=0;st.failed=0;st.lastErr="";st.error="";st.startedAt=Date.now();st.lastRun=Date.now();
     try{
       const hits=alerts.allHits(),now=Date.now(),todo=[];
       for(const[sym,arr]of Object.entries(hits)){
@@ -205,10 +207,10 @@ export function createHunt({app,coins,alerts,fetchRows,logErr,settings}){
         while(idx<work.length){
           const w=work[idx++];
           try{
-            const end=Math.min(now,w.h.t+25*3600000),rows=await fetchRows(w.sym,"5m",420,end);
+            const end=Math.min(now,w.h.t+25*3600000),rows=await withTimeout(fetchRows(w.sym,"5m",420,end),45000);
             const c=coins().get(w.sym),m=rows&&rows.length?measure(rows,w.h,{prior:w.prior,q24:c&&c.quoteVolume}):null;
             if(m)db.recs[w.id]={sym:w.sym,t:w.h.t,rule:w.h.rule||"",held:w.h.held?1:0,...m};
-          }catch(e){if(!/backing off/.test(String(e&&e.message)))logErr(e);}
+          }catch(e){st.failed++;st.lastErr=String(e&&e.message||e).slice(0,140);if(!/backing off/.test(st.lastErr))logErr(e);}
           st.done++;
         }
       };

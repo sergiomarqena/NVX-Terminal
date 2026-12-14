@@ -57,6 +57,7 @@ function formHtml(r){
   '<label>Coins<select id="f-scope">'+Object.entries(SCOPE).map(([k,v])=>'<option value="'+k+'"'+(r.scope===k?" selected":"")+">"+v+"</option>").join("")+'</select></label>'+
   '<label>Min market cap ($, optional)<input id="f-minmc" type="number" min="0" inputmode="numeric" placeholder="e.g. 50000000" value="'+(r.minMcap||"")+'"></label>'+
   '<label>Max market cap ($, optional)<input id="f-maxmc" type="number" min="0" inputmode="numeric" placeholder="e.g. 1000000000" value="'+(r.maxMcap||"")+'"></label>'+
+  '<p class="hint" style="grid-column:1/-1;margin:0">Coins whose market cap is unknown (new listings with no supply data, e.g. TWO) are never blocked by these limits.</p>'+
   '<label id="f-sym-wrap"'+(r.scope==="symbols"?"":" hidden")+'>Coin list<input id="f-symbols" placeholder="BTC, ETH, SOL" value="'+esc((r.symbols||[]).join(", "))+'"></label>'+
   '<label title="Skips thin coins: the coin must have traded at least this much in the last 24 hours. This is NOT the bar-volume filter below.">Min 24h trading volume ($)<input id="f-minvol" type="number" min="0" inputmode="numeric" value="'+r.minQuoteVolume+'"></label>'+
   '<label>Cooldown per coin (min)<input id="f-cool" type="number" min="1" max="1440" inputmode="numeric" value="'+r.cooldownMin+'"></label></div>'+

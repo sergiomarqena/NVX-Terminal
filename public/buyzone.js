@@ -348,7 +348,7 @@ let HN=null,hnTimer=null;
 const hnPct=v=>v==null?"—":(v>=0?"+":"")+v.toFixed(1)+"%";
 function hnRender(){
   const out=$("gz-hn-out");if(!out||!HN)return;const r=HN.report,s=HN.status;
-  const run=s.running?'<div class="gz-hn-bar"><i style="width:'+Math.round((s.done/Math.max(1,s.total))*100)+'%"></i></div><p class="gz-note">Measuring alerts… '+s.done+' / '+s.total+'</p>':"";
+  const run=s.running?'<div class="gz-hn-bar"><i style="width:'+Math.round((s.done/Math.max(1,s.total))*100)+'%"></i></div><p class="gz-note">Measuring alerts… '+s.done+' / '+s.total+(s.startedAt?' · '+Math.max(0,Math.round((Date.now()-s.startedAt)/1000))+'s':'')+(s.failed?' · '+s.failed+' could not be measured'+(s.lastErr?' ('+esc(s.lastErr)+')':''):'')+'</p>':(s.failed&&s.finishedAt?'<p class="gz-note">Last run: '+s.failed+' alerts could not be measured'+(s.lastErr?' ('+esc(s.lastErr)+')':'')+'. They are tried again next time.</p>':"");
   if(!r.total){out.innerHTML=run+'<p class="g-empty">'+(s.running?"":"Nothing measured yet. Press “Measure now”.")+'</p>';return;}
   const m=r.matrix,tot=k=>m.sent[k]+m.held[k],card=(cls,t,k)=>'<div class="gz-hn-card '+cls+'"><span>'+t+'</span><b>'+tot(k)+'</b><span>sent '+m.sent[k]+' · held back '+m.held[k]+'</span></div>';
   const chips=(a,cls)=>a.length?a.map(x=>'<span class="tg tg-'+cls+'" title="'+esc(x.rule)+' · '+new Date(x.t).toLocaleString("en-GB",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})+'">'+esc(x.sym)+' '+hnPct(x.peak)+'</span>').join(""):'<span class="muted">none</span>';
@@ -384,8 +384,10 @@ function hnRender(){
   out.innerHTML=h;
 }
 async function hnLoad(run){
-  try{const g=Math.max(2,+$("gz-hn-g").value||8),f=Math.max(.5,+$("gz-hn-f").value||2),r=await fetch("/api/hunt?good="+g+"&fiz="+f+(run?"&run=1":""),{cache:"no-store"});if(!r.ok)return;HN=await r.json();hnRender();
-    clearTimeout(hnTimer);if(HN.status.running)hnTimer=setTimeout(()=>hnLoad(false),2500);}catch{}
+  try{const g=Math.max(2,+$("gz-hn-g").value||8),f=Math.max(.5,+$("gz-hn-f").value||2),r=await fetch("/api/hunt?good="+g+"&fiz="+f+(run?"&run=1":""),{cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);HN=await r.json();HN.offline=0;hnRender();
+    clearTimeout(hnTimer);if(HN.status.running)hnTimer=setTimeout(()=>hnLoad(false),2500);}
+  catch{/* server restarted or connection dropped: keep trying instead of freezing on the last number */
+    if(HN){HN.offline=(HN.offline||0)+1;clearTimeout(hnTimer);if(HN.status&&HN.status.running)hnTimer=setTimeout(()=>hnLoad(false),Math.min(15000,2500*HN.offline));}}
 }
 $("gz-hn-run")&&($("gz-hn-run").onclick=()=>hnLoad(true));
 ["gz-hn-g","gz-hn-f"].forEach(i=>$(i)&&$(i).addEventListener("change",()=>hnLoad(false)));

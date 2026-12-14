@@ -97,7 +97,7 @@ export function createAlerts(ctx){
     const now=Date.now(),all=[...coins().values()];
     for(const r of db.rules){if(!r.enabled)continue;const set=new Set(r.symbols),hits=[];
       for(const c of all){
-        if(!inScope(r,c,set)||(c.quoteVolume||0)<r.minQuoteVolume||(db.settings.futuresOnly&&!c.hasFutures)||(r.minMcap&&!(c.mcap>=r.minMcap))||(r.maxMcap&&!(c.mcap>0&&c.mcap<=r.maxMcap)))continue;
+        if(!inScope(r,c,set)||(c.quoteVolume||0)<r.minQuoteVolume||(db.settings.futuresOnly&&!c.hasFutures)||(r.minMcap&&c.mcap>0&&c.mcap<r.minMcap)||(r.maxMcap&&c.mcap>0&&c.mcap>r.maxMcap))continue;
         const f=c.frames[r.tf];if(!f||!f.closes||!f.closes.length)continue;
         const key=r.id+"|"+c.symbol,st=mem.get(key);
         if(r.mode==="live"){
@@ -270,8 +270,8 @@ export function createAlerts(ctx){
       if(!inScope(r,c,set))blocks.push("the coin is outside this alert's coin scope");
       if((c.quoteVolume||0)<r.minQuoteVolume)blocks.push("24h volume $"+Math.round((c.quoteVolume||0)/1000)+"K is under this alert's minimum $"+Math.round(r.minQuoteVolume/1000)+"K");
       if(db.settings.futuresOnly&&!c.hasFutures)blocks.push("Futures only is ON and this coin has no futures contract");
-      if(r.minMcap&&!(c.mcap>=r.minMcap))blocks.push("market cap is under this alert's minimum");
-      if(r.maxMcap&&!(c.mcap>0&&c.mcap<=r.maxMcap))blocks.push("market cap is above this alert's maximum");
+      if(r.minMcap&&c.mcap>0&&c.mcap<r.minMcap)blocks.push("market cap is under this alert's minimum");
+      if(r.maxMcap&&c.mcap>0&&c.mcap>r.maxMcap)blocks.push("market cap is above this alert's maximum");
       let note="";
       if(v!=null){
         if(op!=="below"&&v>=r.level)note="RSI "+tfLabel(r)+" is "+rv(v)+", already above "+r.level+". The alert only fires when RSI CROSSES "+r.level+" from below, so while it stays above it stays quiet.";
