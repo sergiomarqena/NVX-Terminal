@@ -312,7 +312,8 @@ app.get("/api/klines",async(req,res)=>{
   if(!state.coins.has(symbol))return res.status(404).json({error:"Unknown symbol."});
   if(!REST_TF[iv])return res.status(400).json({error:"Unsupported interval."});
   try{res.json(await klines(symbol,iv,limit));}catch(e){res.status(502).json({error:e.message});}});
-const alerts=createAlerts({app,coins:()=>state.coins,calc,rsi,TF,TF_MS,klines,gate:c=>pumplab.gateInfo(c),broadcast,logErr,ready:()=>state.progress.percent>=90});
+let huntRef=null;
+const alerts=createAlerts({app,coins:()=>state.coins,calc,rsi,TF,TF_MS,klines,gate:c=>pumplab.gateInfo(c),learn:c=>huntRef?huntRef.score(c):null,onLearnSettings:()=>{if(huntRef)setTimeout(()=>huntRef.retrain(),50);},broadcast,logErr,ready:()=>state.progress.percent>=90});
 const buyzone=createBuyZone({app,coins:()=>state.coins,calc,rsi,alerts,broadcast,logErr});
 const radar=createRadar({app,coins:()=>state.coins,calc,alerts,logErr,broadcast});
 /* recent public trades with their taker side, from spot when the coin has a spot pair (1000 trades), otherwise from its futures contract (100 trades) */
@@ -328,7 +329,7 @@ async function recentTrades(symbol){
   if(!("T" in rows[0]))throw new Error("futures trades carry no buy/sell side");
   return{source:"MEXC futures trades",rows:rows.map(x=>({t:+x.t,q:(+x.p)*(+x.v)*size,buy:+x.T===1}))};}
 const gainers=createGainers({app,coins:()=>state.coins,alerts,logErr});
-const hunt=createHunt({app,coins:()=>state.coins,alerts,fetchRows,logErr});
+const hunt=createHunt({app,coins:()=>state.coins,alerts,fetchRows,logErr,settings:()=>alerts.settings()});huntRef=hunt;
 const pumplab=createPumpLab({app,coins:()=>state.coins,get,rows:fetchRows,trades:recentTrades,klines,alerts,watch:()=>[...alerts.golden().map(g=>g.symbol),...radar.symbols()],ready:()=>state.progress.percent>=100,logErr,isBig:c=>radar.isBig(c)});
 /* one shutdown path: save what is only kept in memory (radar sampling history, OI history), then exit */
 for(const sig of["SIGTERM","SIGINT"])process.once(sig,()=>{try{radar.flush();}catch{}try{pumplab.flush();}catch{}try{gainers.flush();}catch{}try{hunt.flush();}catch{}try{saveOI();}catch{}process.exit(0);});

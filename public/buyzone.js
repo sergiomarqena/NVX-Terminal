@@ -360,6 +360,20 @@ function hnRender(){
     '<p class="gz-note"><b>Fizool coins that were sent to you</b> (newest first)</p><div class="gz-hn-chips">'+chips(r.examples.fizSent,"dn")+'</div>';
   h+='<div class="g-scroll"><table class="g-table gz-stat"><thead><tr><th>Alert</th><th>Measured</th><th>Good</th><th>Fizool</th><th>Median best</th><th>Held back</th></tr></thead><tbody>'+
     r.rules.map(x=>'<tr><td><b>'+esc(x.rule)+'</b></td><td>'+x.n+'</td><td class="pos">'+x.good+' ('+Math.round(x.good/x.n*100)+'%)</td><td class="neg">'+x.fiz+' ('+Math.round(x.fiz/x.n*100)+'%)</td><td>'+hnPct(x.medPeak)+'</td><td>'+x.held+'</td></tr>').join("")+'</tbody></table></div>';
+  const M=HN.model;
+  h+='<div class="gz-hn-box"><b>🧠 Alert Learner</b> (learns from your own alerts; checked only on newer alerts it has never seen)<br>';
+  if(!M)h+='Not trained yet. It trains automatically after alerts have been measured.';
+  else{
+    h+=(M.ok?'<b>Ready.</b> ':'<b>Not allowed to filter yet.</b> ')+esc(M.why||"")+'<br>';
+    if(M.test)h+='Trained on <b>'+M.n+'</b> measured alerts ('+M.nGood+' good, '+M.nFiz+' fizool). Unseen test: <b>'+M.test.n+'</b> alerts, <b>'+M.test.goodShare+'%</b> of them good, score quality (AUC) <b>'+M.test.auc+'</b> (0.5 = coin flip).<br>';
+    if(M.curve)h+='If you had kept only the best-scored alerts among those unseen ones: '+M.curve.map(c=>'top <b>'+c.top+'%</b> → <b>'+c.prec+'%</b> good').join(' · ')+(M.oldGate&&M.oldGate.prec!=null?'. Your hand-set gate let through <b>'+M.oldGate.prec+'%</b> good ('+M.oldGate.n+' alerts).':'.')+'<br>';
+    if(M.top&&M.top.length)h+='<small>It looks mostly at: '+M.top.map(t=>esc(t.label.replace(/ \(.*$/,""))+(t.w>0?" ↑":" ↓")).join(', ')+'.</small><br>';
+  }
+  h+='<label class="gz-hn-in"><input type="checkbox" id="gz-ln-on"'+(!M||M.on!==false?" checked":"")+'> Use the learned filter in place of the hand-set gate (only when it has proven itself)</label> <label class="gz-hn-in">Passing alerts should be at least <input id="gz-ln-t" type="number" min="30" max="95" step="5" value="'+((M&&M.target)||60)+'">% good</label> <button class="btn" id="gz-ln-save" type="button">Save</button><br><small>No daily limit: only the score decides. If it stops proving itself it switches itself off and the normal gate takes over.</small></div>';
+  if(r.patterns){const P=r.patterns,f=v=>v==null?"—":v;
+    h+='<p class="gz-note"><b>How FAST, SLOW and FIZOOL alerts looked just before they fired</b> (typical values). FAST = hit +'+r.good+'% within 1 hour ('+P.n.fast+' alerts), SLOW = got there later within 4 hours ('+P.n.slow+'), FIZOOL = under +'+r.fiz+'% ('+P.n.fiz+'). Biggest differences first.</p><div class="g-scroll"><table class="g-table gz-stat"><thead><tr><th>Measured just before the alert</th><th>FAST</th><th>SLOW</th><th>FIZOOL</th></tr></thead><tbody>'+
+      '<tr><td><b>What happened next: best / worst within 4 h</b></td><td class="pos">'+hnPct(P.peak.fast)+' / '+hnPct(P.dip.fast)+'</td><td class="pos">'+hnPct(P.peak.slow)+' / '+hnPct(P.dip.slow)+'</td><td>'+hnPct(P.peak.fiz)+' / '+hnPct(P.dip.fiz)+'</td></tr>'+
+      P.rows.slice(0,9).map(x=>'<tr><td>'+esc(x.label)+'</td><td>'+f(x.fast)+'</td><td>'+f(x.slow)+'</td><td>'+f(x.fiz)+'</td></tr>').join("")+'</tbody></table></div>';}
   if(!r.enough)h+='<p class="gz-note">Not enough good and fizool alerts yet to look for filters (needs about 8 of each). Keep alerts running and press “Measure now” again tomorrow.</p>';
   else{
     if(r.combo){const c=r.combo,txt=f=>'<b>'+esc(f.label)+'</b> '+(f.dir==="ge"?"at least ":"at most ")+'<b>'+f.t+'</b>';
@@ -376,6 +390,8 @@ async function hnLoad(run){
 $("gz-hn-run")&&($("gz-hn-run").onclick=()=>hnLoad(true));
 ["gz-hn-g","gz-hn-f"].forEach(i=>$(i)&&$(i).addEventListener("change",()=>hnLoad(false)));
 document.addEventListener("click",e=>{const b=e.target.closest("[data-gzt-go=hunt]");if(b&&!HN)hnLoad(false);});
+document.addEventListener("click",async e=>{if(!e.target.closest("#gz-ln-save"))return;
+  const d=await call("PUT","/api/alerts/settings",{learn:{on:$("gz-ln-on").checked,target:Number($("gz-ln-t").value)||60}});if(d){note("Learner settings saved.");setTimeout(()=>hnLoad(false),1500);}});
 
 /* ---------- "Why wasn't this coin caught?" ---------- */
 function gateHtml(g){return'<li class="'+(g.ok?"ok":"no")+'"><span>'+(g.ok?"✓":"✗")+'</span><b>'+esc(g.name)+'</b><small>'+esc(g.detail||"")+'</small></li>';}

@@ -209,6 +209,7 @@ html[data-theme="light"] .tv-wr.on{background:rgba(255,215,94,.12);box-shadow:in
 }html[data-theme="light"] .gz-hn-card.good b{color:#0c8759}
 html[data-theme="light"] .gz-hn-card.fiz b{color:#f0002f}
 html[data-theme="light"] .gz-hn-box b{color:#916d00}
+html[data-theme="light"] .g-x.g-ai{color:#1a69ff}
 
 /* ---- hand-written Day rules ---- */
 html[data-theme="light"]{color-scheme:light;--bg:#eef2f7;--panel:#ffffff;--panel2:#f4f7fb;--line:#d6dde8;--muted:#5b6a7f;--text:#101826;--blue:#2868f5}

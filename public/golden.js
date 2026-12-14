@@ -54,7 +54,7 @@ function render(){
     G.list.map(g=>{
       const fresh=nowS()-g.addedAt<600000,re=g.count>1&&nowS()-(g.lastAt||0)<600000&&!fresh;
       return '<tr class="'+(fresh?"g-new":re?"g-new g-re":"")+'" data-sym="'+esc(g.symbol)+'">'+
-      '<td class="g-coin"><b>'+esc(g.base)+'</b>'+(fresh?' <span class="g-x g-b-new">NEW</span>':"")+(re?' <span class="g-x g-b-re">RE-ALERT</span>':"")+(g.count>1?' <span class="g-x" title="Fired '+g.count+' times · last '+esc(clock(g.lastAt))+' · '+esc(g.lastRule||"")+'">×'+g.count+'</span>':"")+(g.manual?' <span class="g-x man" title="Added by hand">hand</span>':"")+'</td>'+
+      '<td class="g-coin"><b>'+esc(g.base)+'</b>'+(fresh?' <span class="g-x g-b-new">NEW</span>':"")+(re?' <span class="g-x g-b-re">RE-ALERT</span>':"")+(g.lp!=null?' <span class="g-x g-ai" title="Learned chance that this alert is a real pump (Alert Learner)">AI '+g.lp+'%</span>':"")+(g.count>1?' <span class="g-x" title="Fired '+g.count+' times · last '+esc(clock(g.lastAt))+' · '+esc(g.lastRule||"")+'">×'+g.count+'</span>':"")+(g.manual?' <span class="g-x man" title="Added by hand">hand</span>':"")+'</td>'+
       '<td class="g-when"><b>'+esc(clock(g.addedAt))+'</b><small data-ago="'+g.addedAt+'">'+ago(nowS()-g.addedAt)+'</small>'+(g.count>1?'<small class="g-last" title="'+esc(g.lastRule||"")+'">last alert '+esc(clock(g.lastAt))+'</small>':"")+'</td>'+
       '<td class="g-rule"><b>'+esc(g.rule||"")+'</b><small>'+(g.tf?esc(tfLabel(g.tf))+" RSI "+(g.dir==="down"?"↓":"↑"):"manual")+'</small></td>'+
       '<td class="g-rsi">'+(g.rsi==null?"—":g.rsi.toFixed(1))+' → <b data-k="rsi">—</b></td>'+

@@ -19,7 +19,7 @@ export function createAlerts(ctx){
   const durable=!!(process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH);
   const SITE=(process.env.PUBLIC_URL||(process.env.RAILWAY_PUBLIC_DOMAIN?"https://"+process.env.RAILWAY_PUBLIC_DOMAIN:"")).replace(/\/$/,"");
   const TG_API=(process.env.TELEGRAM_API_URL||"https://api.telegram.org").replace(/\/$/,"");
-  let db={rules:[],subs:[],log:[],golden:[],hits:{},vapid:null,settings:{futuresOnly:false,goldenExpireH:0,source:"futures",gate:{on:true,minScore:85,minConfirm:2}},gateStat:{pass:0,block:0,since:Date.now()}};
+  let db={rules:[],subs:[],log:[],golden:[],hits:{},vapid:null,settings:{futuresOnly:false,goldenExpireH:0,source:"futures",gate:{on:true,minScore:85,minConfirm:2},learn:{on:true,target:60,good:8,fiz:2}},gateStat:{pass:0,block:0,since:Date.now()}};
   try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={...db,...d,rules:d.rules||[],subs:d.subs||[],log:d.log||[],golden:Array.isArray(d.golden)?d.golden:[],hits:d.hits&&typeof d.hits==='object'?d.hits:{},settings:{futuresOnly:false,goldenExpireH:0,source:"futures",gate:{on:true,minScore:85,minConfirm:2},...(d.settings||{})},gateStat:d.gateStat||db.gateStat};}catch{}
   /* the per-alert "futures only" checkbox is gone: one global switch (the toolbar button) covers every alert */
   if(db.rules.some(r=>r.futuresOnly))db.settings.futuresOnly=true;db.rules.forEach(r=>{delete r.futuresOnly;});
@@ -125,7 +125,7 @@ export function createAlerts(ctx){
   function recordHit(it,r,at){
     if(!(it.price>0))return;
     const a=db.hits[it.symbol]||(db.hits[it.symbol]=[]);
-    a.push({t:at,p:it.price,tf:r.tf||"",rule:r.name||"",...(it.gate&&!it.gate.skipped&&!it.gate.ok?{held:1}:{})});
+    a.push({t:at,p:it.price,tf:r.tf||"",rule:r.name||"",...(it.gate&&!it.gate.skipped&&!it.gate.ok?{held:1}:{}),...(it.learn?{lp:Math.round(it.learn.p*100)}:{})});
     if(a.length>HIT_PER)a.splice(0,a.length-HIT_PER);
   }
   function pruneHits(){
@@ -143,8 +143,8 @@ export function createAlerts(ctx){
     const now=Date.now();let changed=false;
     for(const it of items){if(!(it.price>0))continue;
       const e=db.golden.find(g=>g.symbol===it.symbol);
-      if(e){e.lastAt=now;e.count=(e.count||1)+1;e.lastRule=r.name;e.lastRsi=it.rsi;e.lastTf=r.tf;e.lastPrice=it.price;e.hi=Math.max(e.hi||0,it.price);e.lo=Math.min(e.lo||Infinity,it.price);db.golden.splice(db.golden.indexOf(e),1);db.golden.unshift(e);}
-      else db.golden.unshift({symbol:it.symbol,base:it.base,addedAt:now,lastAt:now,count:1,rule:r.name,tf:r.tf,dir:it.dir,rsi:it.rsi,price:it.price,hi:it.price,lo:it.price,lastRule:r.name,lastRsi:it.rsi,lastTf:r.tf,lastPrice:it.price});
+      if(e){e.lastAt=now;e.count=(e.count||1)+1;e.lastRule=r.name;e.lastRsi=it.rsi;e.lastTf=r.tf;e.lastPrice=it.price;if(it.learn)e.lp=Math.round(it.learn.p*100);e.hi=Math.max(e.hi||0,it.price);e.lo=Math.min(e.lo||Infinity,it.price);db.golden.splice(db.golden.indexOf(e),1);db.golden.unshift(e);}
+      else db.golden.unshift({symbol:it.symbol,base:it.base,addedAt:now,lastAt:now,count:1,rule:r.name,tf:r.tf,dir:it.dir,rsi:it.rsi,price:it.price,hi:it.price,lo:it.price,lastRule:r.name,lastRsi:it.rsi,lastTf:r.tf,lastPrice:it.price,...(it.learn?{lp:Math.round(it.learn.p*100)}:{})});
       changed=true;}
     if(!changed)return;
     if(db.golden.length>GOLD_MAX)db.golden.length=GOLD_MAX;
@@ -204,6 +204,14 @@ export function createAlerts(ctx){
         const why=[];if(g.score<gc.minScore)why.push("score "+g.score+" under "+gc.minScore);if(g.confirm<gc.minConfirm)why.push("only "+g.confirm+" of "+gc.minConfirm+" confirmations ("+(g.conf.join(", ")||"none")+")");
         it.gate={ok:!why.length,score:g.score,confirm:g.confirm,conf:g.conf,why:why.join(" · ")};}catch(e){logErr(e);it.gate={ok:true,skipped:true};}}));
     }
+    /* learned filter: the Alert Learner (hunt.js) scores every alert by how much it looks like the alerts that really pumped. Only used once it has proven itself
+       on alerts it had never seen; it then decides in place of the hand-set score/confirmation gate. Cannot be evaluated -> the normal gate decides. */
+    const lc=db.settings.learn||{};
+    if(lc.on!==false&&r.gate!==false&&ctx.learn){
+      await Promise.all(items.map(async it=>{try{const c=coins().get(it.symbol),l=c?await ctx.learn(c):null;if(!l||!l.valid)return;
+        const ok=l.p>=l.thr;it.learn={p:l.p,thr:l.thr,ok};
+        it.gate={ok,score:it.gate&&it.gate.score,confirm:it.gate&&it.gate.confirm,conf:(it.gate&&it.gate.conf)||[],why:ok?"":"learned chance "+Math.round(l.p*100)+"% under the "+Math.round(l.thr*100)+"% cut-off",learned:true};}catch(e){logErr(e);}}));
+    }
     for(const it of items){if(it.gate&&!it.gate.skipped){if(it.gate.ok)db.gateStat.pass++;else db.gateStat.block++;}}
     for(const it of items.slice(0,40)){db.log.unshift({at:Date.now(),rule:r.name,...it});}
     db.log.length=Math.min(db.log.length,80);save();
@@ -219,7 +227,7 @@ export function createAlerts(ctx){
   }
   const dirWord=it=>it.dir==="up"?"↑":"↓";
   function oneText(r,it){return["🔔 NORDVEX · "+it.base+"/USDT",it.tf+" RSI "+dirWord(it)+" "+it.level+"  →  "+it.rsi.toFixed(1),"Price "+fmtPrice(it.price)+" · 24h "+(it.change24h>=0?"+":"")+(+it.change24h||0).toFixed(2)+"%",
-    ...(it.also||[]).map(a=>"Also ✓ "+a.tf+" RSI "+a.v.toFixed(1)+(a.op==="above"?" ≥ ":" ≤ ")+a.level),it.flow?"Flow ✓ "+it.flow:null,it.gate&&!it.gate.skipped?"Quality ✓ Pump Lab "+it.gate.score+" · "+it.gate.conf.join(", "):null,it.volRatio!=null?"Volume ✓ "+r.vol.tf+" bar "+it.volRatio.toFixed(2)+"× its "+r.vol.len+"-bar average":null,"Rule: "+r.name,SITE?SITE+"/?coin="+it.symbol:null].filter(Boolean).join("\n");}
+    ...(it.also||[]).map(a=>"Also ✓ "+a.tf+" RSI "+a.v.toFixed(1)+(a.op==="above"?" ≥ ":" ≤ ")+a.level),it.flow?"Flow ✓ "+it.flow:null,it.learn&&it.learn.ok?"Learned ✓ "+Math.round(it.learn.p*100)+"% chance of a real pump":null,it.gate&&!it.gate.skipped&&!it.learn&&it.gate.score!=null?"Quality ✓ Pump Lab "+it.gate.score+" · "+it.gate.conf.join(", "):null,it.volRatio!=null?"Volume ✓ "+r.vol.tf+" bar "+it.volRatio.toFixed(2)+"× its "+r.vol.len+"-bar average":null,"Rule: "+r.name,SITE?SITE+"/?coin="+it.symbol:null].filter(Boolean).join("\n");}
   function digestText(r,items){return["🔔 NORDVEX · "+items.length+" coins · "+r.name,...items.slice(0,25).map(it=>"• "+it.base+"  "+it.rsi.toFixed(1)+" "+dirWord(it)+"  "+fmtPrice(it.price)+(it.volRatio!=null?"  vol "+it.volRatio.toFixed(1)+"×":"")),items.length>25?"+ "+(items.length-25)+" more":null,SITE||null].filter(Boolean).join("\n");}
   const onePush=(r,it)=>({title:"NORDVEX · "+it.base+"/USDT",body:it.tf+" RSI "+dirWord(it)+" "+it.level+" → "+it.rsi.toFixed(1)+" · "+fmtPrice(it.price)+(it.also&&it.also.length?" · "+it.also.map(a=>a.tf+" "+a.v.toFixed(0)).join(", "):"")+(it.volRatio!=null?" · vol "+it.volRatio.toFixed(1)+"× avg":""),tag:r.id+":"+it.symbol,url:"/?coin="+it.symbol});
   const digestPush=(r,items)=>({title:"NORDVEX · "+items.length+" coins · "+r.name,body:items.slice(0,6).map(it=>it.base+" "+it.rsi.toFixed(0)).join(", ")+(items.length>6?" +"+(items.length-6)+" more":""),tag:r.id+":digest",url:"/"});
@@ -241,6 +249,7 @@ export function createAlerts(ctx){
   app.put("/api/alerts/settings",auth,(req,res)=>{const b=req.body||{};
     if("futuresOnly" in b)db.settings.futuresOnly=!!b.futuresOnly;
     if(b.gate&&typeof b.gate==="object"){const g=db.settings.gate||{};db.settings.gate={on:b.gate.on!==undefined?!!b.gate.on:g.on!==false,minScore:Math.round(clamp(b.gate.minScore,0,100,g.minScore??85)),minConfirm:Math.round(clamp(b.gate.minConfirm,0,5,g.minConfirm??2))};}
+    if(b.learn&&typeof b.learn==="object"){const l=db.settings.learn||{};db.settings.learn={on:b.learn.on!==undefined?!!b.learn.on:l.on!==false,target:Math.round(clamp(b.learn.target,30,95,l.target??60)),good:Math.round(clamp(b.learn.good,2,50,l.good??8)),fiz:clamp(b.learn.fiz,.5,20,l.fiz??2)};if(ctx.onLearnSettings)ctx.onLearnSettings();}
     if("source" in b)db.settings.source=b.source==="spot"?"spot":"futures";
     if("goldenExpireH" in b){const h=Number(b.goldenExpireH);db.settings.goldenExpireH=[0,24,72,168,720].includes(h)?h:0;trackGolden();}
     save();broadcast("settings",db.settings);res.json({ok:true,...status()});});

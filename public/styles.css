@@ -319,3 +319,5 @@ body.tab-chart .subbar,body.tab-chart #scr-main{display:none}
 .gz-hn-box{border:1px solid #8a7020;background:rgba(255,215,94,.07);border-radius:10px;padding:12px 14px;margin:10px 0;font-size:13px;line-height:1.6}.gz-hn-box b{color:#ffd75e}
 .gz-hn-bar{height:8px;border-radius:5px;background:var(--line);overflow:hidden;margin:6px 0}.gz-hn-bar i{display:block;height:100%;background:#2868f5}
 @media(max-width:650px){.gz-hn-grid{grid-template-columns:1fr}}
+
+.g-x.g-ai{background:rgba(40,104,245,.16);border-color:#2c58b8;color:#9fc0ff}
