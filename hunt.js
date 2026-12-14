@@ -10,7 +10,7 @@
    Results are stored per hit so re-runs only download new hits. Reading is free; the only thing that can change an alert is the learned filter, and only when
    it is switched on and has proven itself. */
 import fs from "node:fs";
-const MIN=60000,B5=5*MIN,H1=3600000,H4=4*H1,MAX_RUN=400,AUTO_RUN=150,KEEP=4000,MIN_RUN_GAP=60000,AUTO_EVERY=30*MIN;
+const MIN=60000,B5=5*MIN,H1=3600000,H4=4*H1,MAX_RUN=600,AUTO_RUN=200,KEEP=4000,MIN_RUN_GAP=60000,AUTO_EVERY=30*MIN;
 const num=x=>{const v=Number(x);return Number.isFinite(v)?v:NaN;};
 const mean=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:NaN;
 const med=a=>{a=a.filter(Number.isFinite);if(!a.length)return NaN;const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2;};
@@ -221,14 +221,21 @@ export function createHunt({app,coins,alerts,fetchRows,logErr,settings}){
     st.running=false;st.finishedAt=Date.now();
   }
   /* live score for one coin that is alerting right now: same measurements as the history, taken from the latest closed 5m candles */
+  const fcache=new Map();   /* a coin that alerts on several rules in one minute is read once */
+  async function latest(c){
+    const k=c.symbol,h=fcache.get(k);if(h&&Date.now()-h.at<30000)return h.p;
+    const p=(async()=>{const rows=await fetchRows(c.symbol,"5m",120),R=toR(rows||[]);if(R.length<70)return null;
+      let j=R.length-1;while(j>0&&R[j].t+B5>Date.now())j--;
+      const prior=alerts.hitsOf(c.symbol).filter(x=>Date.now()-x.t<=6*3600000).length;
+      return featsAt(R,j,{prior,q24:c.quoteVolume});})();
+    fcache.set(k,{at:Date.now(),p});if(fcache.size>300)for(const[kk,v]of fcache)if(Date.now()-v.at>60000)fcache.delete(kk);
+    p.catch(()=>fcache.delete(k));return p;
+  }
   async function score(c){
     const m=db.model,cf=cfg();
     if(!m||!m.ok||!m.model||!cf.on)return null;
     try{
-      const rows=await fetchRows(c.symbol,"5m",120),R=toR(rows||[]);if(R.length<70)return null;
-      let j=R.length-1;while(j>0&&R[j].t+B5>Date.now())j--;
-      const prior=alerts.hitsOf(c.symbol).filter(h=>Date.now()-h.t<=6*3600000).length;
-      const f=featsAt(R,j,{prior,q24:c.quoteVolume});if(!f)return null;
+      const f=await latest(c);if(!f)return null;
       return{p:scoreWith(m.model,f),thr:m.thr,valid:true,target:m.target};
     }catch(e){logErr(e);return null;}
   }
@@ -241,5 +248,5 @@ export function createHunt({app,coins,alerts,fetchRows,logErr,settings}){
   });
   /* keep learning by itself: measure new alerts every 30 min (the first time a few minutes after start) */
   setTimeout(()=>{run(AUTO_RUN);setInterval(()=>run(AUTO_RUN),AUTO_EVERY);},5*MIN);
-  return{run,score,retrain,buildReport:o=>buildReport(Object.values(db.recs),o),flush:save,model:()=>db.model};
+  return{run,score,feats:latest,retrain,buildReport:o=>buildReport(Object.values(db.recs),o),flush:save,model:()=>db.model};
 }

@@ -79,6 +79,7 @@ export function createAlerts(ctx){
       vol:{on:!!v.on,tf:VOL_TFS.includes(v.tf)?v.tf:(VOL_TFS.includes(tf)?tf:"1h"),len:Math.round(clamp(v.len,2,200,20)),mult:+clamp(v.mult,.1,20,1).toFixed(2)},
       gate:b.gate!==false,
       flow:(f=>({tf:VOL_TFS.includes(f.tf)?f.tf:(VOL_TFS.includes(tf)?tf:"5m"),len:Math.round(clamp(f.len,2,200,20)),runOn:!!f.runOn,run:Math.round(clamp(f.run,2,12,3)),dOn:!!f.dOn,dmin:+clamp(f.dmin,-100,100,10).toFixed(1),oiOn:!!f.oiOn,oimin:+clamp(f.oimin,-50,500,2).toFixed(1)}))(b.flow||{}),
+      mom:(m=>({m60On:!!m.m60On,m60:+clamp(m.m60,-50,500,2).toFixed(2),rngOn:!!m.rngOn,rng:+clamp(m.rng,0,50,.95).toFixed(2),lowOn:!!m.lowOn,low:+clamp(m.low,0,500,4.5).toFixed(2)}))(b.mom||{}),
       channels:{telegram:b.channels?.telegram!==false,push:b.channels?.push!==false,whatsapp:!!b.channels?.whatsapp},golden:b.golden!==false,createdAt:Date.now()};
     if(r.maxMcap&&r.minMcap&&r.maxMcap<r.minMcap)throw Error("Max market cap must be larger than min market cap.");
     r.name=String(b.name||"").trim().slice(0,40)||describe(r);return r;
@@ -175,6 +176,16 @@ export function createAlerts(ctx){
   }
   /* volume flow checks (all must hold, on closed bars): volume above its own average for N bars in a row, estimated buy/sell delta of the last 6 bars, futures open-interest change over 1 h */
   const flowOn=r=>!!(r.flow&&(r.flow.runOn||r.flow.dOn||r.flow.oiOn));
+  /* momentum: is the coin already moving? (same measurements the Hunt report uses, taken from the latest closed 5m bars; a coin with too little history passes) */
+  const momOn=r=>!!(r.mom&&(r.mom.m60On||r.mom.rngOn||r.mom.lowOn));
+  async function momCheck(c,m){
+    if(!ctx.momentum)return{ok:true};
+    const f=await ctx.momentum(c);if(!f)return{ok:true,txt:"too new for a momentum check"};
+    if(m.m60On&&!(f.m60>=m.m60))return{ok:false,reason:"last 60 min move "+f.m60+"% under "+m.m60+"%"};
+    if(m.rngOn&&!(f.rng>=m.rng))return{ok:false,reason:"candle size "+f.rng+"% under "+m.rng+"%"};
+    if(m.lowOn&&!(f.low3>=m.low))return{ok:false,reason:"only "+f.low3+"% above the 3 h low, needs "+m.low+"%"};
+    return{ok:true,txt:"60 min "+(f.m60>=0?"+":"")+f.m60+"% · candle "+f.rng+"% · "+f.low3+"% above 3 h low"};
+  }
   async function flowCheck(c,fl){
     const info=[];
     if(fl.oiOn){if(c.oi1h==null)return{ok:false,reason:"no OI history yet"};if(c.oi1h<fl.oimin)return{ok:false,reason:"OI 1h "+c.oi1h+"% under "+fl.oimin+"%"};info.push("OI 1h "+(c.oi1h>=0?"+":"")+c.oi1h+"%");}
@@ -190,11 +201,11 @@ export function createAlerts(ctx){
   async function handleHits(r,found){
     const now=Date.now(),hits=[];
     const fresh=found.filter(h=>now-(cool.get(r.id+"|"+h.c.symbol)||0)>=r.cooldownMin*60000);
-    const checked=await Promise.all(fresh.map(async h=>{if(!r.vol.on&&!flowOn(r))return h;try{if(r.vol.on){const x=await volCheck(h.c.symbol,r.vol);if(!x.ok)return null;h.vol=x;}if(flowOn(r)){const y=await flowCheck(h.c,r.flow);if(!y.ok)return null;h.flow=y;}return h;}catch(e){logErr(e);return null;}}));
+    const checked=await Promise.all(fresh.map(async h=>{if(!r.vol.on&&!flowOn(r)&&!momOn(r))return h;try{if(r.vol.on){const x=await volCheck(h.c.symbol,r.vol);if(!x.ok)return null;h.vol=x;}if(flowOn(r)){const y=await flowCheck(h.c,r.flow);if(!y.ok)return null;h.flow=y;}if(momOn(r)){const z=await momCheck(h.c,r.mom);if(!z.ok)return null;h.mom=z;}return h;}catch(e){logErr(e);return null;}}));
     for(const h of checked)if(h){cool.set(r.id+"|"+h.c.symbol,Date.now());hits.push(h);}
     if(!hits.length)return;
     hits.sort((a,b)=>(b.c.quoteVolume||0)-(a.c.quoteVolume||0));
-    const items=hits.map(h=>({symbol:h.c.symbol,base:h.c.base,price:h.c.price,change24h:h.c.change24h,rsi:h.v,prev:h.p,dir:h.dir,tf:r.tf,level:r.level,volRatio:h.vol?+h.vol.ratio.toFixed(2):null,flow:h.flow?h.flow.txt:null,also:(h.also||[]).map(a=>({tf:a.tf,op:a.op,level:a.level,v:a.v}))}));
+    const items=hits.map(h=>({symbol:h.c.symbol,base:h.c.base,price:h.c.price,change24h:h.c.change24h,rsi:h.v,prev:h.p,dir:h.dir,tf:r.tf,level:r.level,volRatio:h.vol?+h.vol.ratio.toFixed(2):null,flow:h.flow?h.flow.txt:null,mom:h.mom?h.mom.txt:null,also:(h.also||[]).map(a=>({tf:a.tf,op:a.op,level:a.level,v:a.v}))}));
     /* quality gate: only coins that look like the pumps Pump Lab learned from (score) and have independent confirmations (volume, delta, OI, funding) go to Telegram, push and the Golden list.
        Everything else is still logged and still gets its green circle on the chart, marked "held back". A gate that cannot be evaluated lets the alert through (never silence by accident). */
     const gc=db.settings.gate||{};
@@ -227,7 +238,7 @@ export function createAlerts(ctx){
   }
   const dirWord=it=>it.dir==="up"?"↑":"↓";
   function oneText(r,it){return["🔔 NORDVEX · "+it.base+"/USDT",it.tf+" RSI "+dirWord(it)+" "+it.level+"  →  "+it.rsi.toFixed(1),"Price "+fmtPrice(it.price)+" · 24h "+(it.change24h>=0?"+":"")+(+it.change24h||0).toFixed(2)+"%",
-    ...(it.also||[]).map(a=>"Also ✓ "+a.tf+" RSI "+a.v.toFixed(1)+(a.op==="above"?" ≥ ":" ≤ ")+a.level),it.flow?"Flow ✓ "+it.flow:null,it.learn&&it.learn.ok?"Learned ✓ "+Math.round(it.learn.p*100)+"% chance of a real pump":null,it.gate&&!it.gate.skipped&&!it.learn&&it.gate.score!=null?"Quality ✓ Pump Lab "+it.gate.score+" · "+it.gate.conf.join(", "):null,it.volRatio!=null?"Volume ✓ "+r.vol.tf+" bar "+it.volRatio.toFixed(2)+"× its "+r.vol.len+"-bar average":null,"Rule: "+r.name,SITE?SITE+"/?coin="+it.symbol:null].filter(Boolean).join("\n");}
+    ...(it.also||[]).map(a=>"Also ✓ "+a.tf+" RSI "+a.v.toFixed(1)+(a.op==="above"?" ≥ ":" ≤ ")+a.level),it.flow?"Flow ✓ "+it.flow:null,it.mom?"Momentum ✓ "+it.mom:null,it.learn&&it.learn.ok?"Learned ✓ "+Math.round(it.learn.p*100)+"% chance of a real pump":null,it.gate&&!it.gate.skipped&&!it.learn&&it.gate.score!=null?"Quality ✓ Pump Lab "+it.gate.score+" · "+it.gate.conf.join(", "):null,it.volRatio!=null?"Volume ✓ "+r.vol.tf+" bar "+it.volRatio.toFixed(2)+"× its "+r.vol.len+"-bar average":null,"Rule: "+r.name,SITE?SITE+"/?coin="+it.symbol:null].filter(Boolean).join("\n");}
   function digestText(r,items){return["🔔 NORDVEX · "+items.length+" coins · "+r.name,...items.slice(0,25).map(it=>"• "+it.base+"  "+it.rsi.toFixed(1)+" "+dirWord(it)+"  "+fmtPrice(it.price)+(it.volRatio!=null?"  vol "+it.volRatio.toFixed(1)+"×":"")),items.length>25?"+ "+(items.length-25)+" more":null,SITE||null].filter(Boolean).join("\n");}
   const onePush=(r,it)=>({title:"NORDVEX · "+it.base+"/USDT",body:it.tf+" RSI "+dirWord(it)+" "+it.level+" → "+it.rsi.toFixed(1)+" · "+fmtPrice(it.price)+(it.also&&it.also.length?" · "+it.also.map(a=>a.tf+" "+a.v.toFixed(0)).join(", "):"")+(it.volRatio!=null?" · vol "+it.volRatio.toFixed(1)+"× avg":""),tag:r.id+":"+it.symbol,url:"/?coin="+it.symbol});
   const digestPush=(r,items)=>({title:"NORDVEX · "+items.length+" coins · "+r.name,body:items.slice(0,6).map(it=>it.base+" "+it.rsi.toFixed(0)).join(", ")+(items.length>6?" +"+(items.length-6)+" more":""),tag:r.id+":digest",url:"/"});
@@ -279,6 +290,7 @@ export function createAlerts(ctx){
         else note="RSI "+tfLabel(r)+" is "+rv(v)+": it has not crossed "+r.level+" yet.";
       }
       if(flowOn(r)){const f=r.flow,p=[];if(f.runOn)p.push("volume above its "+f.len+"-bar average for "+f.run+"+ "+f.tf+" bars in a row");if(f.dOn)p.push("buy/sell delta ≥ "+f.dmin+"%");if(f.oiOn)p.push("OI 1h ≥ "+f.oimin+"%"+(c.oi1h!=null?" (now "+c.oi1h+"%)":" (no OI history for this coin)"));note+=" Also needs: "+p.join(", ")+" at the moment of the cross.";}
+      if(momOn(r)){const m=r.mom,p=[];if(m.m60On)p.push("last 60 min move ≥ "+m.m60+"%");if(m.rngOn)p.push("candle size ≥ "+m.rng+"%");if(m.lowOn)p.push("≥ "+m.low+"% above the 3 h low");note+=" Also needs momentum: "+p.join(", ")+".";}
       if(r.vol&&r.vol.on)note+=" Also needs a volume check ("+(r.vol.tf||"")+" bar above its average) to pass at the moment of the cross.";
       const hs=(db.hits[c.symbol]||[]).filter(h=>h.rule===r.name).slice(-3).map(h=>({t:h.t,p:h.p}));
       return{rule:r.name,tf:r.tf,level:r.level,op,enabled:!!r.enabled,rsi:rv(v),blocks,note,hits:hs};

@@ -313,7 +313,7 @@ app.get("/api/klines",async(req,res)=>{
   if(!REST_TF[iv])return res.status(400).json({error:"Unsupported interval."});
   try{res.json(await klines(symbol,iv,limit));}catch(e){res.status(502).json({error:e.message});}});
 let huntRef=null;
-const alerts=createAlerts({app,coins:()=>state.coins,calc,rsi,TF,TF_MS,klines,gate:c=>pumplab.gateInfo(c),learn:c=>huntRef?huntRef.score(c):null,onLearnSettings:()=>{if(huntRef)setTimeout(()=>huntRef.retrain(),50);},broadcast,logErr,ready:()=>state.progress.percent>=90});
+const alerts=createAlerts({app,coins:()=>state.coins,calc,rsi,TF,TF_MS,klines,gate:c=>pumplab.gateInfo(c),learn:c=>huntRef?huntRef.score(c):null,momentum:c=>huntRef?huntRef.feats(c):null,onLearnSettings:()=>{if(huntRef)setTimeout(()=>huntRef.retrain(),50);},broadcast,logErr,ready:()=>state.progress.percent>=90});
 const buyzone=createBuyZone({app,coins:()=>state.coins,calc,rsi,alerts,broadcast,logErr});
 const radar=createRadar({app,coins:()=>state.coins,calc,alerts,logErr,broadcast});
 /* recent public trades with their taker side, from spot when the coin has a spot pair (1000 trades), otherwise from its futures contract (100 trades) */
