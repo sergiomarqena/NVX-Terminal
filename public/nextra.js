@@ -52,7 +52,8 @@ function apply(d){
   root.dataset.live=set.enabled&&st.running?"1":"0";
   $("nx-off").hidden=!!set.enabled;$("nx-pw").textContent=set.enabled?"⏻ On":"⏻ Off";$("nx-pw").classList.toggle("on",!!set.enabled);
   $("nx-st").textContent=!set.enabled?"switched off":st.error?"error: "+st.error:st.note?st.note:(st.watching||0)+" coins · "+(st.since==null?"…":st.since+"s ago")+" · "+(st.signals||0)+" signals";
-  $("nx-wp").textContent=set.enabled?"scanning "+(st.watching||0)+" perpetuals · "+(d.stats.day.n?d.stats.day.n+" trades in 24 h · "+d.stats.day.win+"% won":"no trades yet"):"";
+  const w=d.watch||[];
+  $("nx-wp").textContent=set.enabled?(w.length?"confirming "+w.map(x=>x.base+" "+(x.side==="LONG"?"↑":"↓")+" "+Math.min(x.age,x.dec)+"/"+x.dec+"s").join(" · ")+" — only entries that hold are traded":"scanning "+(st.watching||0)+" perpetuals · "+(d.stats.day.n?d.stats.day.n+" trades in 24 h · "+d.stats.day.win+"% won":"no trades yet")):"";
   if(demo)return;
   const open=d.open;
   if(cur.mode==="trade"){const t=open.find(x=>x.id===cur.id);if(t)cur.t=t;else{const c=d.lastClosed&&d.lastClosed.id===cur.id?d.lastClosed:{...cur.t,net:cur.t.net,reason:"closed",dur:(Date.now()+off-cur.t.t0)/1000};shownRes=c.id;showResult(c);}}
@@ -91,19 +92,30 @@ function runDemo(){
 /* ---- panels ---- */
 const closePanels=()=>{$("nx-hist").hidden=true;$("nx-set").hidden=true;};
 const tm=t=>new Date(t).toLocaleString("en-GB",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",second:"2-digit"});
+const mini=a=>!a||!a.n?"—":a.n+" spikes · "+a.win+"% won · avg "+pct(a.avg);
+function learnBox(L){
+  if(!L)return"";const T=L.tune;let h='<h3>Self-learning</h3><p class="note"><b>'+L.tracked+'</b> confirmed spikes tracked (need '+L.need+' for the first full study) · '+L.active+' being watched now · '+L.rejected+' rejected by the confirmation filter so far.</p>';
+  if(T){h+='<p class="note">'+esc(T.msg||"")+'</p>';
+    if(T.cur)h+='<p class="note">Current settings → old part: '+mini(T.cur.train)+' · unseen newest part: '+mini(T.cur.test)+'</p>';
+    if(T.best){const b=T.best;h+='<p class="note">Best found → old part: '+mini(b.train)+' · <b>unseen newest part: '+mini(b.test)+'</b></p><p class="note">move ≥'+b.set.minMove+'% · z ≥'+b.set.minZ+' · volume ≥'+b.set.minVolx+'× · pullback ≤'+b.set.maxPull+' · continuation ≥'+b.set.minCont+'% · turnover ≥ $'+Math.round(b.set.minVol/1000)+'K · target '+b.set.tp+'% · stop '+b.set.sl+'% · max '+b.set.maxHoldMin+' min</p>'+(T.proven?'<p class="note"><b>✓ Proven on unseen data.</b></p>':"");}
+    h+='<p class="note">Studied '+tm(T.t)+(T.applied?' · applied '+tm(T.applied):'')+'.</p>';}
+  else h+='<p class="note">Not studied yet. It runs by itself every ~25 min once enough spikes are tracked.</p>';
+  if(L.recent&&L.recent.length)h+='<p class="note">Latest spikes NOT traded: '+L.recent.map(x=>esc(x.base)+' '+(x.side==="LONG"?"↑":"↓")+' '+pct(x.r60)+' — '+esc(x.why||"")).join(' · ')+'</p>';
+  return h+'<p><button class="go" id="nx-lrn">'+(L.tuning?'Studying…':'Learn now')+'</button> '+(T&&T.best?'<button class="go" id="nx-app">Apply best setting</button>':'')+'</p>';
+}
 async function openHistory(){
   closePanels();const p=$("nx-hist");p.hidden=false;p.innerHTML='<button class="nx-x" data-x>Close</button><h3>History</h3><p class="note">Loading…</p>';
   try{const d=await(await fetch("/api/nextra/history?limit=120",{cache:"no-store"})).json(),s=d.stats;
     const card=(t,a)=>'<div><span>'+t+'</span><b>'+(a.n?a.win+'% won':'—')+'</b><span>'+a.n+' trades · avg '+(a.avg==null?'—':pct(a.avg))+' · total '+pct(a.sum,1)+'</span></div>';
     p.innerHTML='<button class="nx-x" data-x>Close</button><h3>History · paper trades</h3><div class="nx-st">'+card("Last 24 h",s.day)+card("All time",s.all)+card("BUY (long)",s.long)+card("SELL (short)",s.short)+'</div>'+
       '<p class="note">Net = after fees and slippage (set in Settings). These are simulated trades from the live data: they show what the signals really did, not a promise of what comes next. Judge it after 100+ trades.</p>'+
-      (d.insights.length?'<h3>What the data says so far</h3>'+d.insights.map(i=>'<p class="note">• '+esc(i.label)+' ≥ <b>'+i.th+'</b>: '+i.hi.win+'% won (avg '+pct(i.hi.avg)+', '+i.hi.n+' trades) vs '+i.lo.win+'% below (avg '+pct(i.lo.avg)+', '+i.lo.n+')</p>').join(""):"")+
+      learnBox(S&&S.learn)+(d.insights.length?'<h3>What the data says so far</h3>'+d.insights.map(i=>'<p class="note">• '+esc(i.label)+' ≥ <b>'+i.th+'</b>: '+i.hi.win+'% won (avg '+pct(i.hi.avg)+', '+i.hi.n+' trades) vs '+i.lo.win+'% below (avg '+pct(i.lo.avg)+', '+i.lo.n+')</p>').join(""):"")+
       (d.closed.length?'<div class="tw"><table><thead><tr><th>Time</th><th>Coin</th><th></th><th>In</th><th>Out</th><th>Net</th><th>Why</th><th>Held</th></tr></thead><tbody>'+d.closed.map(c=>'<tr><td>'+tm(c.t1)+'</td><td><b>'+esc(c.base)+'</b></td><td class="'+(c.side==="LONG"?"lg":"sh")+'">'+(c.side==="LONG"?"BUY":"SELL")+'</td><td>'+price(c.entry)+'</td><td>'+price(c.exit)+'</td><td class="'+(c.net>0?"p":"n")+'">'+pct(c.net)+'</td><td>'+esc(String(c.reason).toLowerCase())+'</td><td>'+dur(c.dur)+'</td></tr>').join("")+'</tbody></table></div>':'<p class="note">No closed trades yet.</p>');
   }catch{p.innerHTML='<button class="nx-x" data-x>Close</button><h3>History</h3><p class="note">Could not load.</p>';}
 }
-const FORM=[["Switch"],["enabled","NEXTRA is ON","","b"],["telegram","Telegram: new signal","","b"],["tgClose","Telegram: when a trade closes","","b"],["maxPerHour","Max Telegram signals per hour","0 = no limit","n"],
-["What counts as a signal"],["long","BUY (long) signals","","b"],["short","SELL (short) signals","","b"],["majors","Include BTC and ETH","","b"],["minVol","Min 24h turnover ($)","skips thin coins","n"],["minMove","Min move in the last 60 s (%)","","n"],["majorScale","…for BTC / ETH use this share of it","0.4 = 40 %","n"],["minZ","Move vs the coin's normal wiggle (z)","higher = fewer, stronger","n"],["minVolx","Volume jump (× its normal)","","n"],["maxPre","Max run-up in the minutes before (%)","lower = earlier only","n"],
-["How a paper trade closes"],["tp","Take profit (%)","","n"],["sl","Stop (%)","","n"],["fadeArm","Check for fading after +(%)","","n"],["fadeFrac","Close if it gives back this share of its best","0.4 = 40 %","n"],["stallSec","No follow-through after (s)","","n"],["maxHoldMin","Max hold (min)","","n"],["cost","Fees + slippage, round trip (%)","","n"],
+const FORM=[["Switch"],["enabled","NEXTRA is ON","","b"],["telegram","Telegram: new signal","","b"],["tgClose","Telegram: when a trade closes","","b"],["maxPerHour","Max Telegram signals per hour","0 = no limit","n"],["auto","Learner applies a setting by itself when it is proven on unseen data","max once per 3 h","b"],
+["What counts as a signal"],["long","BUY (long) signals","","b"],["short","SELL (short) signals","","b"],["majors","Include BTC and ETH","","b"],["minVol","Min 24h turnover ($)","skips thin coins","n"],["minMove","Min move in the last 60 s (%)","","n"],["majorScale","…for BTC / ETH use this share of it","0.4 = 40 %","n"],["minZ","Move vs the coin's normal wiggle (z)","higher = fewer, stronger","n"],["minVolx","Volume jump (× its normal)","","n"],["maxPre","Max run-up in the minutes before (%)","lower = earlier only","n"],["minCont","Confirmation: still moved at least (%) after 16 s","0 = must not have reversed","n"],["maxPull","Confirmation: max pullback share of the spike","0.35 = gave back at most 35 %","n"],
+["How a paper trade closes"],["tp","Take profit (%)","","n"],["sl","Stop (%)","","n"],["fadeArm","Trailing exit starts after +(%)","","n"],["fadeFrac","Close if it gives back this share of its best","0.45 = 45 %","n"],["stallSec","No follow-through after (s)","","n"],["maxHoldMin","Max hold (min)","","n"],["cost","Fees + slippage, round trip (%)","","n"],
 ["Limits"],["cooldownMin","Same coin again after (min)","","n"],["maxOpen","Max open trades","","n"],["maxPerMin","Max new trades per minute","","n"],["pollMs","Check every (ms)","1000 - 10000","n"]];
 function openSettings(){
   closePanels();const p=$("nx-set"),s=S&&S.settings||{};p.hidden=false;
@@ -119,6 +131,8 @@ root.addEventListener("click",async e=>{
   if(t.closest("#nx-pw")){if(S)await save({enabled:!S.settings.enabled});return;}
   if(t.closest("#nx-on")){await save({enabled:true});return;}
   if(t.closest("#nx-hb")){openHistory();return;}
+  if(t.closest("#nx-lrn")){if(!window.NvxCall){note("Open the Golden tab once, then try again.");return;}t.closest("#nx-lrn").textContent="Studying…";const d=await window.NvxCall("POST","/api/nextra/tune");if(d)apply(d);openHistory();return;}
+  if(t.closest("#nx-app")){const d=window.NvxCall?await window.NvxCall("POST","/api/nextra/tune/apply"):null;if(d){apply(d);note("Learned setting applied.");}openHistory();return;}
   if(t.closest("#nx-sb")){openSettings();return;}
   if(t.closest("#nx-db")){runDemo();return;}
   if(t.closest("#nx-sn")){snd=!snd;try{localStorage.setItem("nvx-nx-snd",snd?"1":"0");}catch{}$("nx-sn").textContent=snd?"🔊":"🔇";if(snd)snd_.long();return;}
