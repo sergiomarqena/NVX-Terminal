@@ -260,7 +260,7 @@ export function createAlerts(ctx){
   app.put("/api/alerts/settings",auth,(req,res)=>{const b=req.body||{};
     if("futuresOnly" in b)db.settings.futuresOnly=!!b.futuresOnly;
     if(b.gate&&typeof b.gate==="object"){const g=db.settings.gate||{};db.settings.gate={on:b.gate.on!==undefined?!!b.gate.on:g.on!==false,minScore:Math.round(clamp(b.gate.minScore,0,100,g.minScore??85)),minConfirm:Math.round(clamp(b.gate.minConfirm,0,5,g.minConfirm??2))};}
-    if(b.learn&&typeof b.learn==="object"){const l=db.settings.learn||{};db.settings.learn={on:b.learn.on!==undefined?!!b.learn.on:l.on!==false,target:Math.round(clamp(b.learn.target,30,95,l.target??60)),good:Math.round(clamp(b.learn.good,2,50,l.good??8)),fiz:clamp(b.learn.fiz,.5,20,l.fiz??2)};if(ctx.onLearnSettings)ctx.onLearnSettings();}
+    if(b.learn&&typeof b.learn==="object"){const l=db.settings.learn||{};db.settings.learn={on:b.learn.on!==undefined?!!b.learn.on:l.on!==false,target:Math.round(clamp(b.learn.target,30,95,l.target??60)),good:Math.round(clamp(b.learn.good,2,50,l.good??8)),fiz:clamp(b.learn.fiz,.5,20,l.fiz??2),feats:Array.isArray(b.learn.feats)?b.learn.feats.map(String).slice(0,40):(l.feats||null),auto:b.learn.auto!==undefined?!!b.learn.auto:!!l.auto};if(ctx.onLearnSettings)ctx.onLearnSettings();}
     if("source" in b)db.settings.source=b.source==="spot"?"spot":"futures";
     if("goldenExpireH" in b){const h=Number(b.goldenExpireH);db.settings.goldenExpireH=[0,24,72,168,720].includes(h)?h:0;trackGolden();}
     save();broadcast("settings",db.settings);res.json({ok:true,...status()});});
@@ -302,7 +302,7 @@ export function createAlerts(ctx){
   app.post("/api/alerts/rules",auth,(req,res)=>{try{if(db.rules.length>=30)throw Error("Maximum 30 alerts — delete one first.");const r=clean(req.body);db.rules.push(r);save();res.json({ok:true,rule:r,...status()});}catch(e){res.status(400).json({error:e.message});}});
   app.put("/api/alerts/rules/:id",auth,(req,res)=>{try{const i=db.rules.findIndex(r=>r.id===req.params.id);if(i<0)return res.status(404).json({error:"Alert not found."});const old=db.rules[i],b=req.body||{};
     /* a bare {enabled} body just toggles; anything else replaces the rule */
-    const r=Object.keys(b).length===1&&"enabled" in b?{...old,enabled:!!b.enabled}:{...clean(b,old.id),createdAt:old.createdAt};forget(old.id);db.rules[i]=r;save();res.json({ok:true,rule:r,...status()});}catch(e){res.status(400).json({error:e.message});}});
+    const r=Object.keys(b).length===1&&"enabled" in b?{...old,enabled:!!b.enabled}:{...clean(b,old.id),createdAt:old.createdAt,...(old.managed?{managed:old.managed}:{})};forget(old.id);db.rules[i]=r;save();res.json({ok:true,rule:r,...status()});}catch(e){res.status(400).json({error:e.message});}});
   app.delete("/api/alerts/rules/:id",auth,(req,res)=>{const n=db.rules.length;db.rules=db.rules.filter(r=>r.id!==req.params.id);forget(req.params.id);save();res.json({ok:db.rules.length<n,...status()});});
   /* after a redeploy without a volume the file is gone: the browser re-sends its backup copy of the rules */
   app.post("/api/alerts/restore",auth,(req,res)=>{try{if(db.rules.length)return res.json({ok:true,restored:0,...status()});const list=Array.isArray(req.body?.rules)?req.body.rules.slice(0,30):[];let n=0;for(const x of list){try{db.rules.push({...clean(x),enabled:x.enabled!==false});n++;}catch{}}if(n)save();res.json({ok:true,restored:n,...status()});}catch(e){res.status(400).json({error:e.message});}});
@@ -324,5 +324,7 @@ export function createAlerts(ctx){
     if(i>=0)db.subs[i]=rec;else{if(db.subs.length>=20)db.subs.shift();db.subs.push(rec);}save();res.json({ok:true,subscribers:db.subs.length});});
   app.post("/api/push/unsubscribe",auth,(req,res)=>{db.subs=db.subs.filter(x=>x.endpoint!==req.body?.endpoint);save();res.json({ok:true,subscribers:db.subs.length});});
 
-  return{evaluate,reseed,explain,status,settings:()=>db.settings,sendTelegram,auth,golden:()=>db.golden,allHits:()=>db.hits,hitsOf:s=>(db.hits[s]||[]).map(h=>({t:h.t,p:h.p,tf:h.tf,held:!!h.held,rule:h.rule}))};
+  function upsertManaged(key,body){const old=db.rules.find(r=>r.managed===key);const r={...clean(body,old&&old.id),managed:key,createdAt:old?old.createdAt:Date.now(),enabled:old?old.enabled:true};
+    if(old){forget(old.id);db.rules[db.rules.indexOf(old)]=r;}else{if(db.rules.length>=30)throw Error("Maximum 30 alerts.");db.rules.push(r);}save();return r;}
+  return{evaluate,reseed,explain,status,upsertManaged,rules:()=>db.rules,settings:()=>db.settings,sendTelegram,auth,golden:()=>db.golden,allHits:()=>db.hits,hitsOf:s=>(db.hits[s]||[]).map(h=>({t:h.t,p:h.p,tf:h.tf,held:!!h.held,rule:h.rule}))};
 }

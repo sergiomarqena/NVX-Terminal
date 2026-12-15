@@ -312,7 +312,7 @@ body.tab-chart .subbar,body.tab-chart #scr-main{display:none}
 @media(max-width:700px){.gz .g-scroll{max-height:calc(100dvh - 200px)}}
 
 /* Hunt report */
-.gz-hn-in{font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:6px}.gz-hn-in input{width:56px;padding:7px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--text)}
+.gz-hn-in input[type=checkbox]{width:auto;padding:0}.gz-hn-pick{margin:6px 0}.gz-hn-pick summary{cursor:pointer;font-size:12px;color:var(--muted)}.gz-hn-feats{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 14px;margin-top:6px}.gz-hn-in{font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:6px}.gz-hn-in input{width:56px;padding:7px 8px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--text)}
 .gz-hn-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:8px 0 14px}.gz-hn-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel2)}
 .gz-hn-card b{display:block;font-size:22px}.gz-hn-card span{font-size:12px;color:var(--muted)}.gz-hn-card.good b{color:#19d68f}.gz-hn-card.fiz b{color:#ff6b88}
 .gz-hn-chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 12px}.gz-hn-chips .tg{font-size:12px}

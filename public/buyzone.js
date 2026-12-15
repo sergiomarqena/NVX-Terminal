@@ -17,15 +17,18 @@ const LABEL={BUY:"BEST BUY",LEG2:"🚀 2ND LEG",WATCH:"WATCH",WAIT:"WAIT",DIP:"D
 function syncTop(){const t=document.querySelector(".topbar");if(!t)return;const st=getComputedStyle(t).position==="sticky";document.documentElement.style.setProperty("--topH",(st?t.offsetHeight:0)+"px");}
 addEventListener("resize",syncTop);
 function setTab(t,save){
-  tab=t==="golden"?"golden":t==="chart"?"chart":"screener";
+  tab=t==="golden"?"golden":t==="chart"?"chart":t==="nextra"?"nextra":"screener";
   document.body.classList.toggle("tab-golden",tab==="golden");
   document.body.classList.toggle("tab-chart",tab==="chart");
+  document.body.classList.toggle("tab-nextra",tab==="nextra");
+  const nx=$("nx");if(nx)nx.hidden=tab!=="nextra";
+  if(window.NvxNX){if(tab==="nextra")NvxNX.show();else NvxNX.hide();}
   $("gz").hidden=tab!=="golden";
   const cx=$("cx");if(cx)cx.hidden=tab!=="chart";
   syncTop();
   if(window.NvxTV){if(tab==="chart")NvxTV.show();else NvxTV.hide();}
   document.querySelectorAll("#tabs .tab").forEach(b=>b.classList.toggle("on",b.dataset.tab===tab));
-  if(save){try{localStorage.setItem("nvx-tab",tab);}catch{}try{history.replaceState(null,"",tab==="golden"?"#golden":tab==="chart"?"#chart":location.pathname+location.search);}catch{}}
+  if(save){try{localStorage.setItem("nvx-tab",tab);}catch{}try{history.replaceState(null,"",tab==="golden"?"#golden":tab==="chart"?"#chart":tab==="nextra"?"#nextra":location.pathname+location.search);}catch{}}
   if(tab==="golden"){load();startFx();}else{stopFx();if(typeof schedulePlot==="function")setTimeout(schedulePlot,30);dispatchEvent(new Event("resize"));}
 }
 document.querySelectorAll("#tabs .tab").forEach(b=>b.onclick=()=>setTab(b.dataset.tab,true));
@@ -168,6 +171,7 @@ function renderRadar(){
 }
 function fillRadar(){
   if(!RD)return;const r=RD.settings;
+  fetch("/api/nextra",{cache:"no-store"}).then(x=>x.ok?x.json():null).then(d=>{if(d&&$("gz-rd-nx"))$("gz-rd-nx").checked=!!d.settings.enabled;}).catch(()=>{});
   $("gz-rd-on").checked=!!r.enabled;$("gz-rd-tg").checked=!!r.telegram;$("gz-rd-move").value=r.movePct;$("gz-rd-vol").value=r.volMult;$("gz-rd-minv").value=r.minQuoteVolume;
   $("gz-rd-cap").value=r.maxHourPct;$("gz-rd-cd").value=r.cooldownH;$("gz-rd-max").value=r.maxPerHour;$("gz-rd-big").checked=r.excludeBig!==false;$("gz-rd-burst").checked=r.burstOn!==false;$("gz-rd-bp").value=r.burstMovePct??1.5;$("gz-rd-bm").value=r.burstMult??8;$("gz-rd-mcap").value=Math.round((r.maxMcap||1.5e9)/1e6);$("gz-rd-excl").value=(r.excludeList||[]).join(" ");
   if(RD.bigList)$("gz-rd-biglist").textContent="Skips every coin whose market cap is above the limit below (BTC, ETH, TRX, DOGE, PEPE and the like). If a coin's market cap is unknown, a fixed list of "+RD.bigList.length+" major coins is used instead.";
@@ -177,8 +181,10 @@ $("gz-rd-save").onclick=async()=>{
   const d=await call("PUT","/api/radar/settings",{enabled:$("gz-rd-on").checked,telegram:$("gz-rd-tg").checked,movePct:$("gz-rd-move").value,volMult:$("gz-rd-vol").value,minQuoteVolume:$("gz-rd-minv").value,maxHourPct:$("gz-rd-cap").value,cooldownH:$("gz-rd-cd").value,maxPerHour:$("gz-rd-max").value,excludeBig:$("gz-rd-big").checked,maxMcap:Number($("gz-rd-mcap").value)*1e6,burstOn:$("gz-rd-burst").checked,burstMovePct:$("gz-rd-bp").value,burstMult:$("gz-rd-bm").value,excludeList:$("gz-rd-excl").value});
   if(d){$("gz-rd-msg").textContent="Saved ✓";setTimeout(()=>$("gz-rd-msg").textContent="",2500);await load();fillRadar();}
 };
+$("gz-rd-nx")&&($("gz-rd-nx").onchange=async e=>{const on=e.target.checked,d=await call("PUT","/api/nextra/settings",{enabled:on});if(d)note(on?"NEXTRA is ON - open the ⚡ NEXTRA tab.":"NEXTRA is off.");else e.target.checked=!on;});
 $("gz-rd-defaults").onclick=async()=>{if(!confirm("Reset the Early Pump Radar settings to the defaults?"))return;const d=await call("POST","/api/radar/settings/reset");if(d){await load();fillRadar();}};
 const cell1=a=>!a||!a.n?"…":a.win+"% up (avg "+pct(a.avg)+", "+a.n+" coins)";
+window.NvxCall=(...a)=>call(...a);
 async function call(method,url,body){
   let pin="";try{pin=localStorage.getItem("nvx-pin")||"";}catch{}
   if(!pin){pin=(prompt("Enter your alert PIN to change Golden tab settings:")||"").trim();if(!pin)return null;}
@@ -369,7 +375,18 @@ function hnRender(){
     if(M.curve)h+='If you had kept only the best-scored alerts among those unseen ones: '+M.curve.map(c=>'top <b>'+c.top+'%</b> → <b>'+c.prec+'%</b> good').join(' · ')+(M.oldGate&&M.oldGate.prec!=null?'. Your hand-set gate let through <b>'+M.oldGate.prec+'%</b> good ('+M.oldGate.n+' alerts).':'.')+'<br>';
     if(M.top&&M.top.length)h+='<small>It looks mostly at: '+M.top.map(t=>esc(t.label.replace(/ \(.*$/,""))+(t.w>0?" ↑":" ↓")).join(', ')+'.</small><br>';
   }
-  h+='<label class="gz-hn-in"><input type="checkbox" id="gz-ln-on"'+(!M||M.on!==false?" checked":"")+'> Use the learned filter in place of the hand-set gate (only when it has proven itself)</label> <label class="gz-hn-in">Passing alerts should be at least <input id="gz-ln-t" type="number" min="30" max="95" step="5" value="'+((M&&M.target)||60)+'">% good</label> <button class="btn" id="gz-ln-save" type="button">Save</button><br><small>No daily limit: only the score decides. If it stops proving itself it switches itself off and the normal gate takes over.</small></div>';
+  h+='<label class="gz-hn-in"><input type="checkbox" id="gz-ln-on"'+(!M||M.on!==false?" checked":"")+'> Use the learned filter in place of the hand-set gate (only when it has proven itself)</label> <label class="gz-hn-in">Passing alerts should be at least <input id="gz-ln-t" type="number" min="30" max="95" step="5" value="'+((M&&M.target)||60)+'">% good</label> <button class="btn" id="gz-ln-save" type="button">Save</button><br><label class="gz-hn-in"><input type="checkbox" id="gz-ln-auto"'+(M&&M.auto?" checked":"")+'> <b>Auto-pilot</b>: keep one alert called “AUTO self-learned” in line with the latest recipe (your own alerts are never touched; changes at most every 12 h)</label>'+
+    '<details class="gz-hn-pick"><summary>What the learner may look at (tick / untick)</summary><div class="gz-hn-feats">'+(HN.feats||[]).map(f=>'<label class="gz-hn-in"><input type="checkbox" class="gz-ln-f" value="'+f.k+'"'+(!M||!M.pick||M.pick.includes(f.k)?" checked":"")+'> '+esc(f.label)+'</label>').join("")+'</div></details>'+
+    '<small>No daily limit: only the score decides. If it stops proving itself it switches itself off and the normal gate takes over.</small></div>';
+  /* recipe + auto-pilot status */
+  const RCP=HN.recipe;
+  if(RCP){h+='<div class="gz-hn-box"><b>🧪 Recipe from your data</b> '+(RCP.recipe.ok&&RCP.recipe.weak?'<br>'+RCP.recipe.lines.map(l=>'• '+esc(l)).join('<br>')+'<br><b>Too weak to use:</b> on past alerts it only moves the share of good from '+RCP.recipe.expect.precBefore+'% to '+RCP.recipe.expect.precAfter+'%. Wait for more alerts to be measured.':RCP.recipe.ok?'<br>'+RCP.recipe.lines.map(l=>'• '+esc(l)).join('<br>')+'<br>Starts from your <b>'+esc(RCP.recipe.alert.name.startsWith('RECIPE')&&RCP.recipe.base?RCP.recipe.base.rule:'alert')+'</b> ('+RCP.recipe.alert.tf+' RSI '+RCP.recipe.alert.level+').<br>On past alerts it would have kept <b>'+RCP.recipe.expect.goodKeep+'%</b> of the good ones and dropped <b>'+RCP.recipe.expect.fizOut+'%</b> of the fizool ones: share of good <b>'+RCP.recipe.expect.precBefore+'% → '+RCP.recipe.expect.precAfter+'%</b> ('+RCP.recipe.expect.kept+' of '+RCP.recipe.expect.of+' alerts remain). <small>Fitted on past alerts, so watch it for a day before trusting it.</small><br><button class="btn" id="gz-rc-make" type="button">Make this alert</button> <small>creates a new alert with these settings (Telegram + Golden on); edit it in the Alerts panel.</small>':'<br>'+esc(RCP.recipe.why||''))+
+    (RCP.auto?'<br><small>Auto-pilot: '+esc(RCP.auto.note||'')+(RCP.auto.changedAt?' · last change '+new Date(RCP.auto.changedAt).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'')+'</small>':'')+'</div>';}
+  /* timing study */
+  const TM=r.timing;
+  if(TM){h+='<p class="gz-note"><b>⏱ Timing - how early can each sign catch the move?</b> Looked at the 90 min before every alert (<b>'+TM.n+'</b> alerts, base rate of good: <b>'+TM.base+'%</b>). The real move had started about <b>'+(TM.lag==null?'—':Math.round(TM.lag))+' min</b> before the alert on good alerts, and the coin was already <b>'+(TM.late==null?'—':(TM.late>=0?'+':'')+TM.late+'%')+'</b> from its low when the alert came.</p>'+
+    '<div class="g-scroll"><table class="g-table gz-stat"><thead><tr><th>Early sign (5m / 15m)</th><th>Fired</th><th>Of those good</th><th>Good alerts it caught</th><th>…10+ min before the alert</th><th>Typical lead</th></tr></thead><tbody>'+TM.rows.map(x=>'<tr'+(x.k===TM.best?' class="hit"':'')+'><td>'+esc(x.label)+(x.k===TM.best?' ⭐':'')+'</td><td>'+x.fired+'</td><td class="'+(x.prec>TM.base?'pos':'')+'">'+(x.prec==null?'—':x.prec+'%')+'</td><td>'+x.coverage+'%</td><td>'+x.early10+'%</td><td>'+(x.lead==null?'—':x.lead+' min')+'</td></tr>').join('')+'</tbody></table></div>'+(TM.best?'<p class="gz-note">⭐ = the sign with the best share of real pumps that also came at least 10 min before the alert. Use it as an extra condition or a second, earlier alert.</p>':'<p class="gz-note">No early sign is clearly better than the base rate yet.</p>');}
+  else if(r.enough)h+='<p class="gz-note">⏱ Timing study fills in as alerts are measured again (press “Measure now”; older alerts are re-measured for it).</p>';
   if(r.patterns){const P=r.patterns,f=v=>v==null?"—":v;
     h+='<p class="gz-note"><b>How FAST, SLOW and FIZOOL alerts looked just before they fired</b> (typical values). FAST = hit +'+r.good+'% within 1 hour ('+P.n.fast+' alerts), SLOW = got there later within 4 hours ('+P.n.slow+'), FIZOOL = under +'+r.fiz+'% ('+P.n.fiz+'). Biggest differences first.</p><div class="g-scroll"><table class="g-table gz-stat"><thead><tr><th>Measured just before the alert</th><th>FAST</th><th>SLOW</th><th>FIZOOL</th></tr></thead><tbody>'+
       '<tr><td><b>What happened next: best / worst within 4 h</b></td><td class="pos">'+hnPct(P.peak.fast)+' / '+hnPct(P.dip.fast)+'</td><td class="pos">'+hnPct(P.peak.slow)+' / '+hnPct(P.dip.slow)+'</td><td>'+hnPct(P.peak.fiz)+' / '+hnPct(P.dip.fiz)+'</td></tr>'+
@@ -381,10 +398,12 @@ function hnRender(){
     h+='<p class="gz-note"><b>What separates good from fizool, feature by feature</b> (best single cut each)</p><div class="g-scroll"><table class="g-table gz-stat"><thead><tr><th>Feature measured just before the alert</th><th>Rule</th><th>Keeps good</th><th>Drops fizool</th></tr></thead><tbody>'+
       r.feats.map(x=>'<tr><td>'+esc(x.label)+'</td><td>'+(x.dir==="ge"?"≥ ":"≤ ")+'<b>'+x.t+'</b></td><td class="pos">'+x.goodKeep+'%</td><td class="neg">'+x.fizOut+'%</td></tr>').join("")+'</tbody></table></div>';
   }
+  const keep=HN.touched?{f:[...document.querySelectorAll(".gz-ln-f")].map(x=>[x.value,x.checked]),on:$("gz-ln-on")&&$("gz-ln-on").checked,t:$("gz-ln-t")&&$("gz-ln-t").value,a:$("gz-ln-auto")&&$("gz-ln-auto").checked,open:!!document.querySelector("details.gz-hn-pick[open]")}:null;
   out.innerHTML=h;
+  if(keep){const m=new Map(keep.f);document.querySelectorAll(".gz-ln-f").forEach(x=>{if(m.has(x.value))x.checked=m.get(x.value);});if($("gz-ln-on")&&keep.on!=null)$("gz-ln-on").checked=keep.on;if($("gz-ln-t")&&keep.t!=null)$("gz-ln-t").value=keep.t;if($("gz-ln-auto")&&keep.a!=null)$("gz-ln-auto").checked=keep.a;const dt=document.querySelector("details.gz-hn-pick");if(dt&&keep.open)dt.open=true;}
 }
 async function hnLoad(run){
-  try{const g=Math.max(2,+$("gz-hn-g").value||8),f=Math.max(.5,+$("gz-hn-f").value||2),r=await fetch("/api/hunt?good="+g+"&fiz="+f+(run?"&run=1":""),{cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);HN=await r.json();HN.offline=0;hnRender();
+  try{const g=Math.max(2,+$("gz-hn-g").value||8),f=Math.max(.5,+$("gz-hn-f").value||2),r=await fetch("/api/hunt?good="+g+"&fiz="+f+(run?"&run=1":""),{cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);const was=HN&&HN.touched;HN=await r.json();HN.touched=was;HN.offline=0;try{const rr=await fetch("/api/hunt/recipe?good="+g+"&fiz="+f,{cache:"no-store"});if(rr.ok)HN.recipe=await rr.json();}catch{}hnRender();
     clearTimeout(hnTimer);if(HN.status.running)hnTimer=setTimeout(()=>hnLoad(false),2500);}
   catch{/* server restarted or connection dropped: keep trying instead of freezing on the last number */
     if(HN){HN.offline=(HN.offline||0)+1;clearTimeout(hnTimer);if(HN.status&&HN.status.running)hnTimer=setTimeout(()=>hnLoad(false),Math.min(15000,2500*HN.offline));}}
@@ -392,8 +411,12 @@ async function hnLoad(run){
 $("gz-hn-run")&&($("gz-hn-run").onclick=()=>hnLoad(true));
 ["gz-hn-g","gz-hn-f"].forEach(i=>$(i)&&$(i).addEventListener("change",()=>hnLoad(false)));
 document.addEventListener("click",e=>{const b=e.target.closest("[data-gzt-go=hunt]");if(b&&!HN)hnLoad(false);});
+document.addEventListener("click",async e=>{if(!e.target.closest("#gz-rc-make"))return;const a=HN&&HN.recipe&&HN.recipe.recipe&&HN.recipe.recipe.alert;if(!a)return;
+  const d=await call("POST","/api/alerts/rules",a);if(d){note("Alert created: "+a.name+". Find it in the Alerts panel.");}});
+document.addEventListener("change",e=>{if(HN&&e.target.closest&&e.target.closest("#gz-hn-out")&&e.target.closest(".gz-hn-box"))HN.touched=true;});
 document.addEventListener("click",async e=>{if(!e.target.closest("#gz-ln-save"))return;
-  const d=await call("PUT","/api/alerts/settings",{learn:{on:$("gz-ln-on").checked,target:Number($("gz-ln-t").value)||60}});if(d){note("Learner settings saved.");setTimeout(()=>hnLoad(false),1500);}});
+  const fs=[...document.querySelectorAll(".gz-ln-f")],on=fs.filter(x=>x.checked).map(x=>x.value);if(fs.length&&on.length<3){note("Tick at least 3 things for the learner to look at.");return;}
+  const d=await call("PUT","/api/alerts/settings",{learn:{on:$("gz-ln-on").checked,target:Number($("gz-ln-t").value)||60,auto:$("gz-ln-auto")?$("gz-ln-auto").checked:false,feats:on.length===fs.length?[]:on}});if(d){if(HN)HN.touched=false;note("Learner settings saved.");setTimeout(()=>hnLoad(false),1500);}});
 
 /* ---------- "Why wasn't this coin caught?" ---------- */
 function gateHtml(g){return'<li class="'+(g.ok?"ok":"no")+'"><span>'+(g.ok?"✓":"✗")+'</span><b>'+esc(g.name)+'</b><small>'+esc(g.detail||"")+'</small></li>';}
@@ -424,7 +447,7 @@ gzBtns.forEach(x=>x.onclick=()=>{gzGo(x.dataset.gztGo);const t=$("gz-tabs");if(t
 function gzBadges(){const set=(id,n)=>{const e=$(id);if(!e)return;e.hidden=!n;e.textContent=n||"";};set("gzt-radar",document.querySelectorAll("#gz-rd-body tbody tr").length);set("gzt-buy",document.querySelectorAll("#gz-body tbody tr.s-BUY").length);}
 let gz0="buy";try{gz0=localStorage.getItem("nvx-gztab")||"buy";}catch{}gzGo(gz0,false);setInterval(gzBadges,3000);setTimeout(gzBadges,1500);
 window.NvxBZ={onPush(d){load();},onRadar(d){load();}};
-let init="screener";try{init=location.hash==="#golden"?"golden":location.hash==="#chart"?"chart":localStorage.getItem("nvx-tab")||"screener";}catch{}
+let init="screener";try{init=location.hash==="#golden"?"golden":location.hash==="#chart"?"chart":location.hash==="#nextra"?"nextra":localStorage.getItem("nvx-tab")||"screener";}catch{}
 window.NvxSetTab=t=>setTab(t,true);
 setTab(init,false);load();
 setInterval(()=>{if(tab==="golden"&&!document.hidden)load();},5000);
