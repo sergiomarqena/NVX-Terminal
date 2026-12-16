@@ -39,10 +39,10 @@ const firedKey=new Map();
 function good(kind,items){
   const fresh=items.filter(x=>{const k=kind+"|"+x.symbol,t=firedKey.get(k);if(t&&Date.now()-t<10*60000)return false;firedKey.set(k,Date.now());return true;});
   if(!fresh.length||!window.NvxFx)return;
-  NvxFx.good(kind,fresh);
-  note({buy:"✦ BEST BUY: ",leg:"🚀 2ND LEG: ",radar:"🛰 EARLY PUMP: "}[kind]+fresh.slice(0,3).map(x=>x.base).join(", "));
+  NvxFx.good(kind==="setup"?"buy":kind,fresh);
+  note({buy:"✦ BEST BUY: ",leg:"🚀 2ND LEG: ",radar:"🛰 EARLY PUMP: ",setup:"🌟 S+ SETUP: "}[kind]+fresh.slice(0,3).map(x=>x.base).join(", "));
 }
-let prevStatus=null,seenRadar=null;
+let prevStatus=null,seenRadar=null,SU=null,seenSetup=null;
 function watchGood(){
   if(D){const cur=new Map(D.items.map(i=>[i.symbol,i.status]));
     if(prevStatus){for(const kind of[["BUY","buy"],["LEG2","leg"]]){const n=D.items.filter(i=>i.status===kind[0]&&prevStatus.get(i.symbol)!==kind[0]);if(n.length)good(kind[1],n);}}
@@ -51,10 +51,14 @@ function watchGood(){
   if(RD){const ids=new Set((RD.items||[]).map(e=>e.id));
     if(seenRadar){const n=(RD.items||[]).filter(e=>!seenRadar.has(e.id)&&Date.now()-e.at<5*60000);if(n.length)good("radar",n);}
     seenRadar=ids;}
+  if(SU){const sp=(SU.items||[]).filter(x=>x.tier==="sp"),ids=new Set(sp.map(x=>x.symbol));
+    if(seenSetup){const n=sp.filter(x=>!seenSetup.has(x.symbol));if(n.length)good("setup",n);}
+    seenSetup=ids;}
 }
 async function load(){
   try{const r=await fetch("/api/buyzone",{cache:"no-store"});if(!r.ok)return;D=await r.json();off=Date.now()-D.now;render();}catch{}
   try{const r=await fetch("/api/radar",{cache:"no-store"});if(r.ok){RD=await r.json();renderRadar();}}catch{}
+  try{const r=await fetch("/api/setups",{cache:"no-store"});if(r.ok){SU=await r.json();renderSetups();}}catch{}
   watchGood();watchRuns();loadLab();
 }
 let lastLab=0;
@@ -153,6 +157,35 @@ function fillSettings(){
   if(!D)return;const s=D.settings;
   $("gz-enabled").checked=!!s.enabled;$("gz-tg").checked=!!s.telegram;$("gz-th").value=s.threshold;$("gz-ext").value=s.extendedPct;$("gz-zf").value=s.zoneFrom;$("gz-zt").value=s.zoneTo;$("gz-av").value=s.avoidPct;$("gz-sb").value=s.stopBufferPct;$("gz-legon").checked=s.legOn!==false;$("gz-legch").value=s.legChasePct;$("gz-btcon").checked=s.btcGuard!==false;$("gz-btcpct").value=s.btcDropPct;
 }
+function renderSetups(){
+  const el=$("gz-su-body");if(!el||!SU)return;
+  const s=SU.settings,items=SU.items||[],en=SU.enrich||{};
+  for(const[id,k]of[["gz-su-nsp","sp"],["gz-su-na","a"],["gz-su-nb","b"]]){const b=$(id);if(b&&document.activeElement!==b)b.checked=!!s.notify[k];}
+  $("gz-su-sub").textContent=s.enabled?"Coins loading up BEFORE a pump · graded by how many independent confirmations agree · "+(SU.total||0)+" coins scanned":"Setups are OFF (turn them on in Settings)";
+  const T=[["sp","S+","S+ SETUPS","most confirmations · highest probability"],["a","A","A SETUPS","strong, a few confirmations missing"],["b","B","B · WATCH ZONE","coiling, not yet confirmed · watch only"]];
+  const ck=x=>'<span class="gz-su-ck '+(x.ok===true?"ok":x.ok===false?"no":"na")+'" title="'+esc(x.label+": "+x.v)+'">'+(x.ok===true?"✔ ":x.ok===false?"✘ ":"– ")+esc(x.label)+'</span>';
+  let h="";
+  for(const[k,badge,title,sub]of T){
+    const L=items.filter(x=>x.tier===k);
+    h+='<div class="gz-su-tier gz-su-'+k+'"><h3><span class="gz-su-badge">'+badge+'</span>'+title+' <small>'+L.length+' · '+sub+'</small></h3>'+(L.length?'<div class="gz-su-grid">'+L.map(x=>
+      '<div class="gz-su-card" data-sym="'+esc(x.symbol)+'"><div class="gz-su-top"><b>'+esc(x.base)+'</b>'+(x.name?'<small class="gz-nm">'+esc(x.name)+'</small>':"")+'<span class="gz-su-sc">'+esc(x.score)+'</span></div>'+
+      '<div class="gz-su-meta"><span>'+px(x.price)+'</span><span>seen '+ago(Date.now()-x.since)+(x.move!=null?' · <span class="'+(x.move>=0?"pos":"neg")+'">'+pct(x.move)+'</span> since':'')+'</span>'+(x.h1!=null?'<span>1h '+pct(x.h1)+'</span>':'')+(x.funding!=null?'<span>fund '+x.funding+'%</span>':'')+(x.oi1h!=null?'<span>OI '+pct(x.oi1h)+' 1h</span>':'')+(x.surge!=null?'<span>vol '+x.surge+'×</span>':'')+'</div>'+
+      '<div class="gz-su-chips">'+x.checks.map(ck).join("")+'</div><div class="gz-su-act"><button class="btn gz-rd-btn" type="button" data-gold="'+esc(x.symbol)+'">'+(window.NvxGolden&&NvxGolden.has(x.symbol)?"In Golden ✦":"+ Golden ✦")+'</button></div></div>').join("")+'</div>':'<p class="g-empty">'+(k==="sp"?"No S+ setup right now. A real one needs 7+ confirmations including price coiling, rising volume and agreeing order flow.":"None right now.")+'</p>')+'</div>';
+  }
+  if(!items.length&&en.ok===0&&en.fail>0)h+='<p class="muted gz-note">Order-book / trade data could not be loaded ('+esc(en.lastErr||"")+'). S+ needs it; A and B still work from price, volume, funding and open interest.</p>';
+  el.innerHTML=h;
+  el.querySelectorAll(".gz-su-card").forEach(c=>c.onclick=ev=>{if(ev.target.closest("[data-gold]"))return;if(typeof openDetail==="function")openDetail(c.dataset.sym);});
+  el.querySelectorAll("[data-gold]").forEach(b=>b.onclick=()=>{if(window.NvxGolden)NvxGolden.toggle(b.dataset.gold);setTimeout(renderSetups,600);});
+  const st=SU.stats||{};
+  $("gz-su-stats").innerHTML='<div class="gz-su-rec">'+T.map(([k,b])=>{const a=st[k]||{};return '<span><b>'+b+'</b> · '+(a.total||0)+' logged · '+(a.resolved?'<b>'+a.hit+'% hit</b> +'+s.hitPct+'% before -'+s.missPct+'% · '+a.miss+'% miss · '+a.flat+'% flat ('+a.resolved+' measured'+(a.minToHit!=null?', median '+a.minToHit+' min to hit':'')+')':'being measured')+'</span>';}).join("")+'</div><p class="muted gz-note">Every graded coin is followed for 4 hours: a hit = +'+s.hitPct+'% reached before -'+s.missPct+'%. This measured record is the real accuracy of each grade, not a promise. Decision aid, not financial advice.</p>';
+}
+function fillSetups(){const s=SU&&SU.settings;if(!s)return;$("gz-su-on").checked=!!s.enabled;$("gz-su-tg").checked=!!s.telegram;$("gz-su-hit").value=s.hitPct;$("gz-su-miss").value=s.missPct;$("gz-su-tight").value=s.tightPct;$("gz-su-msp").value=s.minSp;$("gz-su-ma").value=s.minA;$("gz-su-mb").value=s.minB;$("gz-su-minv").value=s.minQuoteVolume;$("gz-su-cd").value=s.cooldownH;}
+function suNotify(){return{sp:$("gz-su-nsp").checked,a:$("gz-su-na").checked,b:$("gz-su-nb").checked};}
+$("gz-su-cfg").onclick=()=>{const f=$("gz-su-set");f.hidden=!f.hidden;if(!f.hidden)fillSetups();};
+for(const id of["gz-su-nsp","gz-su-na","gz-su-nb"])$(id).onchange=async()=>{const d=await call("PUT","/api/setups/settings",{notify:suNotify()});if(d&&SU){SU.settings=d.settings;note("Notifications: "+([["sp","S+"],["a","A"],["b","B"]].filter(([k])=>d.settings.notify[k]).map(x=>x[1]).join(" + ")||"none"));}else renderSetups();};
+$("gz-su-save").onclick=async()=>{const d=await call("PUT","/api/setups/settings",{enabled:$("gz-su-on").checked,telegram:$("gz-su-tg").checked,notify:suNotify(),hitPct:$("gz-su-hit").value,missPct:$("gz-su-miss").value,tightPct:$("gz-su-tight").value,minSp:$("gz-su-msp").value,minA:$("gz-su-ma").value,minB:$("gz-su-mb").value,minQuoteVolume:$("gz-su-minv").value,cooldownH:$("gz-su-cd").value});
+  if(d){$("gz-su-msg").textContent="Saved ✓";setTimeout(()=>$("gz-su-msg").textContent="",2500);await load();fillSetups();}};
+$("gz-su-clear").onclick=async()=>{if(!confirm("Clear the setups list and its measured record?"))return;const d=await call("DELETE","/api/setups/log");if(d)load();};
 function renderRadar(){
   const el=$("gz-rd-body");if(!el||!RD)return;
   const s=RD.settings,items=RD.items||[];
@@ -444,7 +477,7 @@ $("gz-dg-go").onclick=runDiag;$("gz-dg-q").addEventListener("keydown",e=>{if(e.k
 const gzEl=$("gz"),gzBtns=[...document.querySelectorAll("[data-gzt-go]")];
 function gzGo(k,save=true){if(!gzBtns.some(x=>x.dataset.gztGo===k))k="buy";gzEl.dataset.t=k;gzBtns.forEach(x=>{const on=x.dataset.gztGo===k;x.classList.toggle("on",on);x.setAttribute("aria-selected",on);});if(save){try{localStorage.setItem("nvx-gztab",k);}catch{}}}
 gzBtns.forEach(x=>x.onclick=()=>{gzGo(x.dataset.gztGo);const t=$("gz-tabs");if(t&&t.getBoundingClientRect().top<-2)t.scrollIntoView({block:"start"});});
-function gzBadges(){const set=(id,n)=>{const e=$(id);if(!e)return;e.hidden=!n;e.textContent=n||"";};set("gzt-radar",document.querySelectorAll("#gz-rd-body tbody tr").length);set("gzt-buy",document.querySelectorAll("#gz-body tbody tr.s-BUY").length);}
+function gzBadges(){const set=(id,n)=>{const e=$(id);if(!e)return;e.hidden=!n;e.textContent=n||"";};set("gzt-radar",document.querySelectorAll("#gz-rd-body tbody tr").length+(SU&&SU.items?SU.items.filter(x=>x.tier!=="b").length:0));set("gzt-buy",document.querySelectorAll("#gz-body tbody tr.s-BUY").length);}
 let gz0="buy";try{gz0=localStorage.getItem("nvx-gztab")||"buy";}catch{}gzGo(gz0,false);setInterval(gzBadges,3000);setTimeout(gzBadges,1500);
 window.NvxBZ={onPush(d){load();},onRadar(d){load();}};
 let init="screener";try{init=location.hash==="#golden"?"golden":location.hash==="#chart"?"chart":location.hash==="#nextra"?"nextra":localStorage.getItem("nvx-tab")||"screener";}catch{}

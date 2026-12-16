@@ -4,6 +4,7 @@ import {createServer} from "node:http";
 import {createAlerts} from "./alerts.js";
 import {createBuyZone} from "./buyzone.js";
 import {createRadar} from "./radar.js";
+import {createSetups} from "./setups.js";
 import {createPumpLab} from "./pumplab.js";
 import {createMcap} from "./mcap.js";
 import {createGainers} from "./gainers.js";
@@ -154,7 +155,9 @@ const SRC=()=>{if(forceSpot)return"spot";try{return alerts.settings().source==="
 /* stock perpetuals (NVOSTOCK, WATSTOCK ...) and forex pairs are not crypto: left out of the screener, Pump Lab and alerts. Real coins and new listings are never touched (stocks match by name ending in STOCK, forex by exact currency code). SCREENER_EXCLUDE adds more names. */
 const FIAT=new Set(["EUR","GBP","JPY","AUD","CAD","CHF","NZD","CNH","CNY","TRY","BRL","RUB","MXN","SGD","HKD","KRW","INR","ZAR","SEK","NOK","DKK","PLN","THB","IDR","PHP","TWD","ILS","AED","SAR","CZK","HUF"]);
 const EXTRA_EX=new Set(String(process.env.SCREENER_EXCLUDE||"").toUpperCase().split(/[,\s]+/).filter(Boolean));
-const nonCrypto=base=>{const b=String(base||"").toUpperCase();return /STOCK$/.test(b)||FIAT.has(b)||EXTRA_EX.has(b);};
+/* stocks, ETFs and commodity contracts that MEXC lists without the STOCK suffix (TESLA, SPY, SOXL ...) */
+const TRADFI=new Set("TESLA TSLA SPY QQQ TQQQ SQQQ DIA IWM SOXL SOXS SNXX MUU TSLL NVDL NVDA AAPL MSFT GOOGL AMZN MSTR GLD SLV USO UVXY XAU XAG XPT XPD SILVER USOIL UKOIL BRENT WTI NATGAS ALUMINUM".split(" "));
+const nonCrypto=base=>{const b=String(base||"").toUpperCase();return /STOCK$/.test(b)||FIAT.has(b)||TRADFI.has(b)||EXTRA_EX.has(b);};
 let excludedNames=[];
 const MULT=/^(1000000|100000|10000|1000|1M)(?=[A-Z])/;
 async function spotUniverse(){
@@ -202,7 +205,8 @@ async function refreshTickers(){
   try{gainers.sample();}catch(e){logErr(e);}
   try{alerts.evaluate();}catch(e){logErr(e);}
   try{buyzone.evaluate();}catch(e){logErr(e);}
-  try{radar.evaluate();}catch(e){logErr(e);}}
+  try{radar.evaluate();}catch(e){logErr(e);}
+  try{setups.evaluate();}catch(e){logErr(e);}}
 
 /* ---- MEXC futures open interest ------------------------------------------------------------- */
 async function futGet(path){const r=await fetch(FUT+path,{headers:{"user-agent":"NORDVEX-RSI-Screener/2.0"},signal:AbortSignal.timeout(15000)});if(!r.ok)throw new Error("MEXC futures HTTP "+r.status+" "+path);const d=await r.json();if(d.success===false||(d.code!==undefined&&d.code!==0&&d.code!==200))throw new Error("MEXC futures "+d.code+": "+(d.message||"request failed"));return d.data;}
@@ -317,6 +321,14 @@ let huntRef=null;
 const alerts=createAlerts({app,coins:()=>state.coins,calc,rsi,TF,TF_MS,klines,gate:c=>pumplab.gateInfo(c),learn:c=>huntRef?huntRef.score(c):null,momentum:c=>huntRef?huntRef.feats(c):null,onLearnSettings:()=>{if(huntRef)setTimeout(()=>huntRef.retrain(),50);},broadcast,logErr,ready:()=>state.progress.percent>=90});
 const buyzone=createBuyZone({app,coins:()=>state.coins,calc,rsi,alerts,broadcast,logErr});
 const radar=createRadar({app,coins:()=>state.coins,calc,alerts,logErr,broadcast});
+/* order book within 2 % of the price, in USDT, for the Early Pump Setups (futures only; fails loudly when MEXC's answer has another shape) */
+async function depthOf(symbol){
+  const c=state.coins.get(symbol);if(!c||!c.fsym)throw new Error("no futures contract");
+  const d=await futGetP("/api/v1/contract/depth/"+c.fsym+"?limit=50"),size=(contractInfo.get(c.fsym)||{}).size||1,p=c.price;
+  if(!d||!Array.isArray(d.bids)||!Array.isArray(d.asks)||!d.bids.length)throw new Error("depth: unexpected shape");
+  const sum=(a,side)=>a.reduce((t,x)=>{const px=+x[0],v=+x[1];if(!(px>0)||!(v>=0))return t;return(side>0?px>=p*.98:px<=p*1.02)?t+px*v*size:t;},0);
+  return{bid:sum(d.bids,1),ask:sum(d.asks,-1)};}
+const setups=createSetups({app,coins:()=>state.coins,radar,calc,fetchRows,trades:recentTrades,depth:depthOf,alerts,logErr,broadcast});
 /* recent public trades with their taker side, from spot when the coin has a spot pair (1000 trades), otherwise from its futures contract (100 trades) */
 async function recentTrades(symbol){
   const c=state.coins.get(symbol);
@@ -335,7 +347,7 @@ const hunt=createHunt({app,coins:()=>state.coins,alerts,fetchRows,logErr,setting
 const nextra=createNextra({app,ticks:async()=>curSrc==="futures"?await futRows():[],alerts,logErr});
 const pumplab=createPumpLab({app,coins:()=>state.coins,get,rows:fetchRows,trades:recentTrades,klines,alerts,watch:()=>[...alerts.golden().map(g=>g.symbol),...radar.symbols()],ready:()=>state.progress.percent>=100,logErr,isBig:c=>radar.isBig(c)});
 /* one shutdown path: save what is only kept in memory (radar sampling history, OI history), then exit */
-for(const sig of["SIGTERM","SIGINT"])process.once(sig,()=>{try{radar.flush();}catch{}try{pumplab.flush();}catch{}try{gainers.flush();}catch{}try{hunt.flush();}catch{}try{nextra.flush();}catch{}try{saveOI();}catch{}process.exit(0);});
+for(const sig of["SIGTERM","SIGINT"])process.once(sig,()=>{try{radar.flush();}catch{}try{setups.flush();}catch{}try{pumplab.flush();}catch{}try{gainers.flush();}catch{}try{hunt.flush();}catch{}try{nextra.flush();}catch{}try{saveOI();}catch{}process.exit(0);});
 app.get("/api/backtest",async(req,res)=>{try{if(limited(req,30))return res.status(429).json({error:"Too many requests."});const symbol=String(req.query.symbol||"").toUpperCase();if(!/^[A-Z0-9]{4,24}$/.test(symbol))return res.status(400).json({error:"Invalid symbol."});const rows=await fetchRows(symbol,"4h",500),closes=rows.map(x=>num(x[4])),values=closes.map((_,i)=>i<PERIOD?null:rsi(closes.slice(0,i+1)));let entry=null,trades=[];for(let i=PERIOD+1;i<values.length;i++){const p=values[i-1],v=values[i];if(p==null||v==null)continue;if(entry===null&&p<30&&v>=30)entry={price:closes[i],time:num(rows[i][0])};else if(entry&&v>=50){trades.push({entry:entry.price,exit:closes[i],returnPct:(closes[i]-entry.price)/entry.price*100,entryTime:entry.time,exitTime:num(rows[i][0])});entry=null;}}const wins=trades.filter(t=>t.returnPct>0).length,net=trades.reduce((a,t)=>a+t.returnPct,0);let equity=0,peak=0,maxDd=0;for(const t of trades){equity+=t.returnPct;peak=Math.max(peak,equity);maxDd=Math.max(maxDd,peak-equity);}res.json({symbol,timeframe:"4h",period:14,historyBars:rows.length,trades:trades.length,wins,losses:trades.length-wins,winRate:trades.length?wins/trades.length*100:null,netReturnPct:net,maxDrawdownPct:maxDd,latestTrades:trades.slice(-8).reverse(),method:"Educational RSI-14 illustration: cross back above 30, exit at 50.",disclaimer:"Historical illustration only; excludes fees and slippage. Not a prediction or recommendation."});}catch(e){res.status(502).json({error:e.message});}});
 server.on("upgrade",(req,socket,head)=>{if(req.url!=="/ws")return socket.destroy();wss.handleUpgrade(req,socket,head,ws=>wss.emit("connection",ws,req));});
 wss.on("connection",ws=>{ws.send(JSON.stringify({type:"hello",data:{status:state.status,coins:state.coins.size,listed:state.universe.length,build:BUILD,settings:alerts.settings()}}));if(state.coins.size)ws.send(JSON.stringify({type:"market",data:marketPayload()}));});

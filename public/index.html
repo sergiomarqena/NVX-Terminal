@@ -43,7 +43,21 @@
 <label>Warn when BTC falls by (% in about 1 h)<input type="number" id="gz-btcpct" min="0.3" max="10" step="0.1"><small>Default 1.5. Stays on for 45 min after the last drop</small></label>
 
 </div><div class="gz-actions"><button id="gz-save" class="btn primary" type="button">Save settings</button><button id="gz-defaults" class="btn" type="button">Reset to defaults</button><span id="gz-msg" class="muted"></span></div></section>
-<section data-gzt="radar" class="panel gz-radar"><div class="panel-heading"><div><h2>🛰 Early Pump Radar</h2><span class="muted" id="gz-rd-sub">Coins that just started moving with a volume jump · any coin, not only your alerts</span></div><div class="gz-rd-tools"><button class="btn" id="gz-rd-cfg" type="button">⚙ Settings</button><button class="btn" id="gz-rd-clear" type="button">Clear</button></div></div>
+<section data-gzt="radar" class="panel gz-su"><div class="panel-heading"><div><h2>🎯 Early Pump Setups</h2><span class="muted" id="gz-su-sub">Coins loading up BEFORE a pump · graded by how many independent confirmations agree</span></div><div class="gz-rd-tools"><span class="gz-su-nt" title="Which grades send a Telegram message"><b>🔔 Notify</b><label><input type="checkbox" id="gz-su-nsp"> S+</label><label><input type="checkbox" id="gz-su-na"> A</label><label><input type="checkbox" id="gz-su-nb"> B</label></span><button class="btn" id="gz-su-cfg" type="button">⚙ Settings</button></div></div>
+<div class="gz-form gz-rd-set" id="gz-su-set" hidden>
+<label class="gz-sw"><input type="checkbox" id="gz-su-on"><span><b>Setups on</b><small>Grades coins every ~15 s from price, volume, funding, open interest, order book and trades</small></span></label>
+<label class="gz-sw"><input type="checkbox" id="gz-su-tg"><span><b>Telegram messages for the grades ticked above</b><small>One message the first time a coin reaches a grade (then a cool-down). Needs your Telegram token</small></span></label>
+<label>Hit = price reaches +(%) before the miss level<input type="number" id="gz-su-hit" min="1" max="50" step="0.5"><small>Default 5. Used for the measured hit-rate</small></label>
+<label>Miss = price falls to -(%) first<input type="number" id="gz-su-miss" min="0.5" max="30" step="0.5"><small>Default 3</small></label>
+<label>Price "tight" = 2 h range at most (%)<input type="number" id="gz-su-tight" min="0.5" max="10" step="0.5"><small>Default 2.5. Lower = stricter coil</small></label>
+<label>Confirmations needed for S+ (of 9)<input type="number" id="gz-su-msp" min="5" max="9" step="1"><small>Default 7 (also needs 75 % of the measurable checks)</small></label>
+<label>Confirmations needed for A<input type="number" id="gz-su-ma" min="3" max="8" step="1"><small>Default 5</small></label>
+<label>Confirmations needed for B (watch zone)<input type="number" id="gz-su-mb" min="2" max="6" step="1"><small>Default 3</small></label>
+<label>Ignore coins with 24h volume below ($)<input type="number" id="gz-su-minv" min="0" max="50000000" step="50000"><small>Default 300,000</small></label>
+<label>Cool-down per coin and grade (hours)<input type="number" id="gz-su-cd" min="0.5" max="48" step="0.5"><small>Default 3</small></label>
+<div class="gz-actions"><button class="btn primary" id="gz-su-save" type="button">Save</button><button class="btn" id="gz-su-clear" type="button">Clear record</button><span class="muted" id="gz-su-msg"></span></div></div>
+<div class="gz-body" id="gz-su-body"></div><div id="gz-su-stats"></div></section>
+<section data-gzt="radar" class="panel gz-radar"><div class="panel-heading"><div><h2>🛰 Pumping now · Early Pump Radar</h2><span class="muted" id="gz-rd-sub">Coins that just started moving with a volume jump · any coin, not only your alerts</span></div><div class="gz-rd-tools"><button class="btn" id="gz-rd-cfg" type="button">⚙ Settings</button><button class="btn" id="gz-rd-clear" type="button">Clear</button></div></div>
 <div class="gz-form gz-rd-set" id="gz-rd-set" hidden>
 <label class="gz-sw"><input type="checkbox" id="gz-rd-on"><span><b>Radar on</b><small>Scans every coin for the start of a pump (fast move + volume jump after a quiet stretch)</small></span></label>
 <label class="gz-sw"><input type="checkbox" id="gz-rd-tg"><span><b>Telegram message for each radar hit</b><small>Off by default. One message per coin, then a cool-down</small></span></label>
