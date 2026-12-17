@@ -4,6 +4,7 @@ import {createServer} from "node:http";
 import {createAlerts} from "./alerts.js";
 import {createBuyZone} from "./buyzone.js";
 import {createRadar} from "./radar.js";
+import {createDaily} from "./dailybase.js";
 import {createSetups} from "./setups.js";
 import {createPumpLab} from "./pumplab.js";
 import {createMcap} from "./mcap.js";
@@ -323,7 +324,8 @@ app.get("/api/klines",async(req,res)=>{
 let huntRef=null;
 const alerts=createAlerts({app,coins:()=>state.coins,calc,rsi,TF,TF_MS,klines,gate:c=>pumplab.gateInfo(c),learn:c=>huntRef?huntRef.score(c):null,momentum:c=>huntRef?huntRef.feats(c):null,onLearnSettings:()=>{if(huntRef)setTimeout(()=>huntRef.retrain(),50);},broadcast,logErr,ready:()=>state.progress.percent>=90});
 const buyzone=createBuyZone({app,coins:()=>state.coins,calc,rsi,alerts,broadcast,logErr});
-const radar=createRadar({app,coins:()=>state.coins,calc,alerts,logErr,broadcast});
+const daily=createDaily({app,coins:()=>state.coins,fetchRows,alerts,logErr,isBlocked:sym=>isTradfi(sym)});
+const radar=createRadar({app,coins:()=>state.coins,calc,alerts,logErr,broadcast,daily});
 /* order book within 2 % of the price, in USDT, for the Early Pump Setups (futures only; fails loudly when MEXC's answer has another shape) */
 async function depthOf(symbol){
   const c=state.coins.get(symbol);if(!c||!c.fsym)throw new Error("no futures contract");
@@ -331,7 +333,7 @@ async function depthOf(symbol){
   if(!d||!Array.isArray(d.bids)||!Array.isArray(d.asks)||!d.bids.length)throw new Error("depth: unexpected shape");
   const sum=(a,side)=>a.reduce((t,x)=>{const px=+x[0],v=+x[1];if(!(px>0)||!(v>=0))return t;return(side>0?px>=p*.98:px<=p*1.02)?t+px*v*size:t;},0);
   return{bid:sum(d.bids,1),ask:sum(d.asks,-1)};}
-const setups=createSetups({app,coins:()=>state.coins,radar,calc,fetchRows,trades:recentTrades,depth:depthOf,alerts,logErr,broadcast});
+const setups=createSetups({app,coins:()=>state.coins,daily,radar,calc,fetchRows,trades:recentTrades,depth:depthOf,alerts,logErr,broadcast});
 /* recent public trades with their taker side, from spot when the coin has a spot pair (1000 trades), otherwise from its futures contract (100 trades) */
 async function recentTrades(symbol){
   const c=state.coins.get(symbol);
@@ -363,13 +365,13 @@ wss.on("connection",ws=>{ws.send(JSON.stringify({type:"hello",data:{status:state
 const every=(ms,fn)=>setInterval(()=>fn().catch(logErr),ms);
 /* stocks / ETFs / indices / commodities that MEXC lists as futures: drop them from every stored list (MEXC's own metadata decides) */
 const isTradfi=sym=>{const s=String(sym||"").toUpperCase(),k=s.includes("_")?s:/USDT$/.test(s)?s.replace(/USDT$/,"_USDT"):s+"_USDT";const i=contractInfo.get(k);return !!(i&&i.tradfi)||nonCrypto(s.replace(/_?USDT$/,""));};
-function purgeTradfi(){if(!contractInfo.size)return;let n=0;for(const m of[alerts,radar,setups,pumplab,hunt,gainers,nextra]){try{if(m&&typeof m.purge==="function")n+=Number(m.purge(isTradfi))||0;}catch(e){logErr(e);}}if(n)console.log("Removed "+n+" stock/ETF/commodity entries from stored lists");}
+function purgeTradfi(){if(!contractInfo.size)return;let n=0;for(const m of[alerts,radar,setups,pumplab,hunt,gainers,nextra,daily]){try{if(m&&typeof m.purge==="function")n+=Number(m.purge(isTradfi))||0;}catch(e){logErr(e);}}if(n)console.log("Removed "+n+" stock/ETF/commodity entries from stored lists");}
 server.listen(PORT,"0.0.0.0",async()=>{
   console.log("NORDVEX RSI Screener listening on "+PORT);
   for(;;){try{state.status="LOADING UNIVERSE";await refreshUniverse();break;}catch(e){state.status="DEGRADED";logErr(e);console.error("Universe load failed, retrying in 20s:",e.message);await sleep(20000);}}
   console.log("Universe ready:",state.coins.size,"coins /",state.universe.length,"listed USDT pairs");
   state.status="LOADING RSI HISTORY 0%";
-  refreshContracts().then(()=>{purgeTradfi();return refreshOI();}).catch(logErr);mcap.start();
+  refreshContracts().then(()=>{purgeTradfi();return refreshOI();}).catch(logErr);mcap.start();setTimeout(()=>daily.start(),20000).unref();
   every(20000,refreshOI);every(3600000,async()=>{await refreshContracts();purgeTradfi();});setTimeout(purgeTradfi,15000).unref();
   setInterval(()=>{if(curSrc&&curSrc!==SRC()){try{resetForSource();}catch(e){logErr(e);}refreshUniverse().then(()=>refreshOI()).catch(logErr);}},2000).unref();
   every(15000,refreshTickers);every(Math.max(3000,Number(process.env.UNIVERSE_REFRESH_MS||120000)),refreshUniverse);

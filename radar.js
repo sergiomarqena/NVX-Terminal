@@ -9,13 +9,13 @@ import path from "node:path";
 const MIN=60000,H=3600000,KEEP=400,SAMPLE_MS=14000,MAXS=310,WARM_MIN=15;
 /* "big coins" preset the radar can skip: majors, large caps, memes everyone knows, stablecoins and wrapped assets */
 export const BIG="BTC ETH BNB SOL XRP ADA DOGE TRX TON AVAX LINK DOT POL MATIC LTC BCH SHIB PEPE XLM ATOM UNI NEAR ETC FIL APT ARB OP HBAR ICP INJ SUI AAVE ALGO VET XMR CRO TAO RENDER RNDR FET WIF BONK FLOKI TIA SEI IMX GRT MKR LDO STX THETA FTM S RUNE EGLD XTZ EOS KAS TRUMP WLD JUP ENA PENDLE ONDO PYTH JTO STRK XAUT PAXG USDC USDT FDUSD TUSD DAI USDE USD1 USDD WBTC WETH STETH WSTETH CBBTC".split(" ");
-const DEF={enabled:true,telegram:false,movePct:2,volMult:3,minQuoteVolume:300000,maxHourPct:15,cooldownH:6,excludeBig:true,maxMcap:1500000000,excludeList:[],maxPerHour:6,burstOn:true,burstMult:8,burstMovePct:1.5};
+const DEF={enabled:true,telegram:false,movePct:2,volMult:3,minQuoteVolume:300000,maxHourPct:15,cooldownH:6,excludeBig:true,maxMcap:1500000000,excludeList:[],maxPerHour:6,burstOn:true,burstMult:8,burstMovePct:1.5,relOn:true,relMin:1.5,clusterMax:3};
 const clamp=(v,a,b,d)=>{v=Number(v);return Number.isFinite(v)?Math.min(b,Math.max(a,v)):d;};
 const r1=x=>x==null||!Number.isFinite(x)?null:Math.round(x*10)/10;
 const r2=x=>x==null||!Number.isFinite(x)?null:Math.round(x*100)/100;
 const sig=x=>{if(!(x>0))return null;const d=x>=100?2:x>=1?4:x>=.01?6:8;return Number(x.toFixed(d));};
 
-export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
+export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{},daily=null}){
   const DIR=process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH||path.join(process.cwd(),"data"),FILE=path.join(DIR,"radar.json");
   let db={settings:{...DEF},events:[]};
   try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={settings:{...DEF,...(d.settings||{})},events:Array.isArray(d.events)?d.events:[]};}catch{}
@@ -29,7 +29,7 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
       fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(HFILE+".tmp",JSON.stringify({savedAt:Date.now(),h}));fs.renameSync(HFILE+".tmp",HFILE);}catch(e){if(!sync)logErr(e);}
   }
   setInterval(()=>flushHist(false),4*MIN).unref?.();
-  let saveT=null,view={items:[],at:0},firstAt=0,sent=[];
+  let saveT=null,view={items:[],at:0},firstAt=0,sent=[],heldMkt=new Map();
   const bigSet=new Set(BIG);
   /* "big coin" = market cap above the limit (circulating supply x live price). Coins whose market cap is unknown fall back to the fixed big-coin list. */
   const isBig=(c,s=db.settings)=>{const b=String(c.base||"").toUpperCase();return c.mcap>0?c.mcap>s.maxMcap:bigSet.has(b);};
@@ -56,6 +56,14 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
     if(q5>=0){const baseMin=((long?35*MIN:now-h.t[0])-5*MIN)/MIN;if(baseMin>=10){const recent=Math.max(0,(q-q5)/5),base=Math.max(0,(q5-q35)/baseMin,q/1440*.3);if(base>0)surge=recent/base;}}
     return{move,move5,range,hour,surge,rising:p>p5,r15:calc(c,"15m"),p5};
   }
+  /* what the whole market did over the same minutes: the median 5 / 10 min move of every scanned coin. A coin that only rises because everything rises is not an early pump of its own. */
+  let mkt={m10:0,m5:0,n:0};
+  function marketMove(map,now){
+    const a=[],b=[];
+    for(const c of map.values()){const h=hist.get(c.symbol);if(!h||h.t.length<6||!(c.price>0)||(c.quoteVolume||0)<S().minQuoteVolume)continue;const p10=at(h,"p",10*MIN,now),p5=at(h,"p",5*MIN,now);if(p10>0)a.push((c.price/p10-1)*100);if(p5>0)b.push((c.price/p5-1)*100);}
+    const med=v=>{if(v.length<20)return 0;v.sort((x,y)=>x-y);return v[v.length>>1];};
+    mkt={m10:med(a),m5:med(b),n:a.length};
+  }
   function detect(c,h,now){
     const s=S(),m=measure(c,h,now);if(m.why)return null;
     if(!m.rising||m.range==null||m.range>5||m.hour>s.maxHourPct||m.surge==null)return null;
@@ -64,7 +72,9 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
     if(m.move>=s.movePct&&m.surge>=s.volMult)kind="move";
     else if(s.burstOn&&m.move5>=s.burstMovePct&&m.surge>=s.burstMult)kind="burst";   // a huge volume candle out of a dead-quiet base, even before +2% in 10 min
     if(!kind)return null;
-    return{kind,move:kind==="burst"?m.move5:m.move,surge:m.surge,hour:m.hour,r15:m.r15,p5:m.p5};
+    const mv=kind==="burst"?m.move5:m.move,rel=mv-(kind==="burst"?mkt.m5:mkt.m10);
+    if(s.relOn&&rel<s.relMin){heldMkt.set(c.symbol,now);return null;}                      // moves with the market, not on its own
+    return{kind,move:mv,rel,mkt:kind==="burst"?mkt.m5:mkt.m10,surge:m.surge,hour:m.hour,r15:m.r15,p5:m.p5};
   }
   /* why a coin did / did not get flagged: every gate with its value */
   function explain(c){
@@ -95,6 +105,7 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
     if(!S().enabled)return;
     const map=coins(),now=Date.now(),s=S();let dirty=false;if(!firstAt)firstAt=now;
     let futOnly=false;try{futOnly=!!alerts.settings().futuresOnly;}catch{}
+    marketMove(map,now);for(const[k,t]of heldMkt)if(now-t>=24*H)heldMkt.delete(k);
     for(const c of map.values()){
       if(!(c.price>0)||skipped(c,s))continue;
       let h=hist.get(c.symbol);if(!h){h={t:[],p:[],q:[]};hist.set(c.symbol,h);}
@@ -102,9 +113,11 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
       h.t.push(now);h.p.push(c.price);h.q.push(c.quoteVolume||0);
       if(h.t.length>MAXS){h.t.shift();h.p.shift();h.q.shift();}
       if((c.quoteVolume||0)<s.minQuoteVolume||(futOnly&&!c.hasFutures))continue;
+      if(daily&&!daily.allows(c.symbol,"radar"))continue;                              // Daily Base gate: only coins that sit in / just left a daily base
       const d=detect(c,h,now);if(!d)continue;
       if(db.events.some(e=>e.symbol===c.symbol&&now-e.at<s.cooldownH*H))continue;
-      const ev={id:c.symbol+"|"+now,symbol:c.symbol,base:c.base,name:c.mcapName||null,at:now,kind:d.kind,price:c.price,move:r2(d.move),surge:r1(d.surge),hour:r1(d.hour),r15:r1(d.r15),qv:Math.round(c.quoteVolume||0),peak:0};
+      if(s.clusterMax>0&&db.events.filter(e=>now-e.at<3*MIN).length>=s.clusterMax){heldMkt.set(c.symbol,now);continue;}   // a burst of hits in the same minutes is one market move, not several pumps
+      const ev={id:c.symbol+"|"+now,symbol:c.symbol,base:c.base,name:c.mcapName||null,at:now,kind:d.kind,price:c.price,move:r2(d.move),surge:r1(d.surge),rel:r1(d.rel),mkt:r1(d.mkt),hour:r1(d.hour),r15:r1(d.r15),qv:Math.round(c.quoteVolume||0),peak:0};
       db.events.push(ev);dirty=true;notify(ev);
       try{broadcast("radar",{id:ev.id,symbol:ev.symbol,base:ev.base,move:ev.move,surge:ev.surge});}catch{}
     }
@@ -137,7 +150,11 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
   function stats(){
     const ev=db.events,agg=k=>{const v=ev.map(e=>e[k]).filter(x=>x!=null);return{n:v.length,win:v.length?Math.round(v.filter(x=>x>0).length/v.length*100):null,avg:v.length?r2(v.reduce((a,b)=>a+b,0)/v.length):null};};
     const pk=ev.filter(e=>e.o4h!=null).map(e=>e.peak);
-    return{total:ev.length,o15:agg("o15"),o1h:agg("o1h"),o4h:agg("o4h"),peak:pk.length?r2(pk.reduce((a,b)=>a+b,0)/pk.length):null};
+    const agg2=(f,k)=>{const v=ev.filter(f).map(e=>e[k]).filter(x=>x!=null);return{n:v.length,win:v.length?Math.round(v.filter(x=>x>0).length/v.length*100):null,avg:v.length?r2(v.reduce((a,b)=>a+b,0)/v.length):null};};
+    /* hits grouped by how much the coin beat the market when it fired (older hits have no value: shown separately) */
+    const own=e=>e.rel!=null&&e.rel>=3,mk=e=>e.rel!=null&&e.rel<3,old=e=>e.rel==null;
+    return{total:ev.length,o15:agg("o15"),o1h:agg("o1h"),o4h:agg("o4h"),peak:pk.length?r2(pk.reduce((a,b)=>a+b,0)/pk.length):null,
+      split:{own:{o1h:agg2(own,"o1h"),o4h:agg2(own,"o4h")},mkt:{o1h:agg2(mk,"o1h"),o4h:agg2(mk,"o4h")},old:{o1h:agg2(old,"o1h"),o4h:agg2(old,"o4h")}},heldByMarket:heldMkt.size,market:{m10:r2(mkt.m10),n:mkt.n}};
   }
   const warm=()=>{let best=0;for(const h of hist.values())if(h.t.length)best=Math.max(best,(Date.now()-h.t[0])/MIN);return Math.min(WARM_MIN,Math.floor(best));};
 
@@ -152,6 +169,7 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
     s.maxMcap=clamp(b.maxMcap??s.maxMcap,1e7,1e12,DEF.maxMcap);
     if("burstOn" in b)s.burstOn=!!b.burstOn;s.burstMult=clamp(b.burstMult??s.burstMult,2,50,DEF.burstMult);s.burstMovePct=clamp(b.burstMovePct??s.burstMovePct,.5,10,DEF.burstMovePct);
     if("excludeList" in b){const raw=Array.isArray(b.excludeList)?b.excludeList:String(b.excludeList||"").split(/[\s,;]+/);s.excludeList=[...new Set(raw.map(x=>String(x).toUpperCase().replace(/USDT$/,"").replace(/[^A-Z0-9]/g,"")).filter(Boolean))].slice(0,200);}
+    if("relOn" in b)s.relOn=!!b.relOn;s.relMin=clamp(b.relMin??s.relMin,0,20,DEF.relMin);s.clusterMax=Math.round(clamp(b.clusterMax??s.clusterMax,0,20,DEF.clusterMax));
     s.maxPerHour=Math.round(clamp(b.maxPerHour??s.maxPerHour,0,60,DEF.maxPerHour));
     save();res.json({ok:true,settings:s});});
   app.post("/api/radar/settings/reset",alerts.auth,(_q,res)=>{db.settings={...DEF};save();res.json({ok:true,settings:db.settings});});

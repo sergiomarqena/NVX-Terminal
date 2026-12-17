@@ -43,6 +43,16 @@
 <label>Warn when BTC falls by (% in about 1 h)<input type="number" id="gz-btcpct" min="0.3" max="10" step="0.1"><small>Default 1.5. Stays on for 45 min after the last drop</small></label>
 
 </div><div class="gz-actions"><button id="gz-save" class="btn primary" type="button">Save settings</button><button id="gz-defaults" class="btn" type="button">Reset to defaults</button><span id="gz-msg" class="muted"></span></div></section>
+<section data-gzt="radar" class="panel gz-su gz-dl"><div class="panel-heading"><div><h2>📅 Daily Base</h2><span class="muted" id="gz-dl-sub">Coins on the DAILY chart: long quiet base → volume wakes up → pump · the Setups and the Radar below only look at these</span></div><div class="gz-rd-tools"><button class="btn" id="gz-dl-cfg" type="button">⚙ Settings</button></div></div>
+<div class="gz-form gz-rd-set" id="gz-dl-set" hidden>
+<label class="gz-sw"><input type="checkbox" id="gz-dl-gs"><span><b>Early Pump Setups: only coins from Daily Base</b><small>Keeps the S+ / A / B list short: a coin must be in a daily base or just waking up</small></span></label>
+<label class="gz-sw"><input type="checkbox" id="gz-dl-gr"><span><b>Early Pump Radar: only coins from Daily Base</b><small>Stops the radar from firing on every coin that just moves with the market</small></span></label>
+<label>Volume wake-up = daily volume at least (× the base average)<input type="number" id="gz-dl-wv" min="1.2" max="30" step="0.1"><small>Default 2.5</small></label>
+<label>Still early = up at most (%) from the base middle<input type="number" id="gz-dl-run" min="10" max="200" step="5"><small>Default 40. Above this the coin is RUNNING (already pumped)</small></label>
+<label>Quiet base = median daily range at most (%)<input type="number" id="gz-dl-q" min="3" max="40" step="1"><small>Default 12</small></label>
+<label>Record: a hit = max price within 7 days up at least (%)<input type="number" id="gz-dl-hit" min="5" max="200" step="5"><small>Default 25. Used for the measured record below</small></label>
+<div class="gz-actions gz-wide"><button class="btn primary" id="gz-dl-save" type="button">Save &amp; re-scan</button><span id="gz-dl-msg" class="muted"></span></div></div>
+<div class="gz-body" id="gz-dl-body"></div><div id="gz-dl-stats"></div></section>
 <section data-gzt="radar" class="panel gz-su"><div class="panel-heading"><div><h2>🎯 Early Pump Setups</h2><span class="muted" id="gz-su-sub">Coins loading up BEFORE a pump · graded by how many independent confirmations agree</span></div><div class="gz-rd-tools"><span class="gz-su-nt" title="Which grades send a Telegram message"><b>🔔 Notify</b><label><input type="checkbox" id="gz-su-nsp"> S+</label><label><input type="checkbox" id="gz-su-na"> A</label><label><input type="checkbox" id="gz-su-nb"> B</label></span><button class="btn" id="gz-su-cfg" type="button">⚙ Settings</button></div></div>
 <div class="gz-form gz-rd-set" id="gz-su-set" hidden>
 <label class="gz-sw"><input type="checkbox" id="gz-su-on"><span><b>Setups on</b><small>Grades coins every ~15 s from price, volume, funding, open interest, order book and trades</small></span></label>
@@ -68,7 +78,7 @@
 <label class="gz-sw"><input type="checkbox" id="gz-rd-burst"><span><b>Also catch volume bursts</b><small>A huge volume candle out of a dead-quiet base counts even before the full +2% in 10 min (the AVAAI / FLOAT / JELLYJELLY kind of start)</small></span></label>
 <label class="gz-sw"><input type="checkbox" id="gz-rd-nx"><span><b>⚡ NEXTRA fast mode</b><small>Switches on the separate NEXTRA tab: BUY / SELL (long / short) signals when a quiet, liquid coin breaks out with a volume jump and the candles agree. Its settings live in that tab. Needs your PIN.</small></span></label>
 <label>Burst: price rise within 5 min of at least (%)<input type="number" id="gz-rd-bp" min="0.5" max="10" step="0.5"><small>Default 1.5</small></label>
-<label>Burst: volume per minute vs normal, at least (×)<input type="number" id="gz-rd-bm" min="2" max="50" step="1"><small>Default 8</small></label>
+<label>Burst: volume per minute vs normal, at least (×)<input type="number" id="gz-rd-bm" min="2" max="50" step="1"><small>Default 8</small></label><label class="gz-wide"><span><input type="checkbox" id="gz-rd-rel"> Only coins that move on their own (skip moves that just follow the whole market)</span></label><label>Must beat the market median by at least (%)<input type="number" id="gz-rd-relm" min="0" max="20" step="0.5" inputmode="decimal"></label><label>Max hits within 3 minutes (more = same market move, skipped; 0 = no limit)<input type="number" id="gz-rd-clu" min="0" max="20" step="1" inputmode="numeric"></label>
 <label>Price rise within 10 min of at least (%)<input type="number" id="gz-rd-move" min="0.5" max="20" step="0.5"><small>Default 2. Lower = earlier but more false alarms</small></label>
 <label>Volume per minute vs normal, at least (×)<input type="number" id="gz-rd-vol" min="1.5" max="30" step="0.5"><small>Default 3</small></label>
 <label>Ignore coins with 24h volume below ($)<input type="number" id="gz-rd-minv" min="0" max="50000000" step="50000"><small>Default 300,000</small></label>

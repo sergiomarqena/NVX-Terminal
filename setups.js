@@ -92,7 +92,7 @@ export function grade(res,s){
   return{tier:t,pass,n};
 }
 
-export function createSetups({app,coins,radar,calc,fetchRows,trades,depth,alerts,logErr,broadcast=()=>{}}){
+export function createSetups({app,coins,daily=null,radar,calc,fetchRows,trades,depth,alerts,logErr,broadcast=()=>{}}){
   const DIR=process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH||path.join(process.cwd(),"data"),FILE=path.join(DIR,"setups.json");
   let db={settings:{...DEF,notify:{...DEF.notify}},events:[]};
   try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={settings:{...DEF,...(d.settings||{}),notify:{...DEF.notify,...((d.settings||{}).notify||{})}},events:Array.isArray(d.events)?d.events:[]};}catch{}
@@ -161,6 +161,7 @@ export function createSetups({app,coins,radar,calc,fetchRows,trades,depth,alerts
       if(!(c.price>0)||!c.hasFutures||(c.quoteVolume||0)<s.minQuoteVolume)continue;
       if(radar.skipped(c))continue;
       if(doFund&&c.funding!=null){let h=fundH.get(c.symbol);if(!h){h={t:[],v:[]};fundH.set(c.symbol,h);}h.t.push(now);h.v.push(c.funding);while(h.t.length&&h.t[0]<now-6*H){h.t.shift();h.v.shift();}}
+      if(daily&&!daily.allows(c.symbol,"setups"))continue;                           // Daily Base gate
       const m=radar.measureOf(c);
       /* late coins (already running) belong to the Early Pump Radar, not here */
       const h1=m&&!m.why?m.hour:null;
