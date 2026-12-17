@@ -242,5 +242,5 @@ export function createSetups({app,coins,radar,calc,fetchRows,trades,depth,alerts
     save();res.json({ok:true,settings:s});});
   app.delete("/api/setups/log",alerts.auth,(_q,res)=>{db.events=[];cur.clear();view={items:[],at:Date.now()};save();res.json({ok:true});});
 
-  return{evaluate,flush,settings:S,db:()=>db,view:()=>view,stats,enr,rows:rowsC,depthH,tradeH,fundH};
+  return{evaluate,flush,tierOf:sym=>{const e=cur.get(sym);return e?RANK[e.tier]:0;},settings:S,db:()=>db,view:()=>view,stats,enr,rows:rowsC,depthH,tradeH,fundH};
 }

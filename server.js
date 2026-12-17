@@ -344,7 +344,11 @@ async function recentTrades(symbol){
 const gainers=createGainers({app,coins:()=>state.coins,alerts,logErr});
 const hunt=createHunt({app,coins:()=>state.coins,alerts,fetchRows,logErr,settings:()=>alerts.settings()});huntRef=hunt;
 /* NEXTRA: fast long/short paper-trade signals from one futures ticker call every ~2 s (off until it is switched on in its tab) */
-const nextra=createNextra({app,ticks:async()=>curSrc==="futures"?await futRows():[],alerts,logErr});
+/* what NEXTRA asks about a coin beyond its own ticks: do 5m / 15m / 1h candles point up (or down), and is it a graded Early Pump Setup */
+const nxCtx=sym=>{const c=state.coins.get(sym);if(!c||!c.frames)return null;let up=0,dn=0;
+  for(const[tf,b]of[["5m",3],["15m",3],["1h",2]]){const f=c.frames[tf];if(!f||!f.closes||f.closes.length<b+2)continue;const cl=f.closes,a=cl[cl.length-1],z=cl[cl.length-1-b];if(a>z)up++;else if(a<z)dn++;}
+  return{up,dn,tier:setups.tierOf(sym)};};
+const nextra=createNextra({app,ticks:async()=>curSrc==="futures"?await futRows():[],alerts,ctx:nxCtx,logErr});
 const pumplab=createPumpLab({app,coins:()=>state.coins,get,rows:fetchRows,trades:recentTrades,klines,alerts,watch:()=>[...alerts.golden().map(g=>g.symbol),...radar.symbols()],ready:()=>state.progress.percent>=100,logErr,isBig:c=>radar.isBig(c)});
 /* one shutdown path: save what is only kept in memory (radar sampling history, OI history), then exit */
 for(const sig of["SIGTERM","SIGINT"])process.once(sig,()=>{try{radar.flush();}catch{}try{setups.flush();}catch{}try{pumplab.flush();}catch{}try{gainers.flush();}catch{}try{hunt.flush();}catch{}try{nextra.flush();}catch{}try{saveOI();}catch{}process.exit(0);});

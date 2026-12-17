@@ -1,20 +1,21 @@
-/* NEXTRA v2 - precise LONG / SHORT micro-scalp signals on MEXC USDT perpetuals, with paper trades and a self-tuning learner.
+/* NEXTRA v3 - LONG / SHORT signals for real moves (1-10 %) on MEXC USDT perpetuals, with an automatic result tracker and a self-tuning learner.
    One ticker call every ~2 s feeds a rolling ~15 min history (price + 24h turnover) per coin. Three stages:
    1. CANDIDATE: a coin whose last-minute move is clearly bigger than its own normal wiggle, on a volume jump, still accelerating, at its
-      5-minute extreme, and not already run (loose floor, so we can also LEARN from spikes we did not trade);
-   2. CONFIRMATION (16 s later): did the move hold (continuation) and not pull back (pullback share)? Only then the entry is made, at the
-      confirmation price - this is what removes spike-and-fade traps;
-   3. PAPER TRADE (nothing is sent to MEXC): target / stop / trailing give-back / no follow-through / time (5-8 min).
-   Every candidate - traded or rejected - is tracked for ~8 min. The learner replays them with many filter + exit combinations, picks the best on the
-   OLDER 65 % and reports it on the NEWER 35 % it never saw ("proven" only if that unseen part is profitable and better than the current settings).
+      5-minute extreme, and not already run (loose floor, so the learner can also study spikes that were not traded);
+   2. CONFIRMATION (16 s later): the move must still be holding and not pulling back; the coin must have been QUIET before (coil), the 5m / 15m / 1h
+      candles must point the same way, it must be liquid, and for BUY it must also be a graded Early Pump Setup (B or better);
+   3. SIGNAL: entry at the confirmation price, a wide stop, no early scalp exits - a trailing exit only arms after +1.5 % - and up to 45 minutes to run.
+   Nothing is ever sent to MEXC; every signal is followed on live prices so the win rate you see is the measured one, after costs.
+   Every candidate - traded or rejected - is tracked for 45 min. The learner replays them with many filter + exit combinations, picks the best on the
+   OLDER 65 % and reports it on the NEWER 35 % it never saw ("proven" only if that unseen part is clearly profitable and better than the current settings).
    Off by default. Settings are changed with the PIN. A decision aid, not financial advice. */
 import fs from "node:fs";
-const MIN=60000,HOUR=3600000,DEC=16,TRACK=500,VER=2;
+const MIN=60000,HOUR=3600000,DEC=16,TRACK=2700,VER=3;
 const DEF={v:VER,enabled:false,telegram:true,tgClose:true,auto:true,maxPerHour:20,pollMs:2000,long:true,short:true,majors:true,majorScale:.4,
-  minVol:1e6,minMove:.6,minZ:4.5,minVolx:3,maxPre:1.2,minCont:0,maxPull:.35,
-  tp:1.5,sl:.7,fadeArm:.5,fadeFrac:.45,stallSec:150,maxHoldMin:8,cooldownMin:10,maxOpen:3,maxPerMin:2,cost:.1};
-const RANGE={pollMs:[1000,10000],minVol:[0,1e10],minMove:[.1,20],minZ:[1,30],minVolx:[1,50],maxPre:[0,20],minCont:[-3,5],maxPull:[0,5],majorScale:[.1,1],tp:[.1,20],sl:[.1,20],fadeArm:[.05,10],fadeFrac:[.05,1],
-  stallSec:[20,900],maxHoldMin:[1,120],cooldownMin:[1,240],maxOpen:[1,10],maxPerMin:[1,20],maxPerHour:[0,500],cost:[0,1]};
+  minVol:1e6,minMove:.8,minZ:4,minVolx:2.5,maxPre:1.2,minCont:.1,maxPull:.3,maxCoil:2,minMtf:2,minTier:1,
+  tp:10,sl:1.2,fadeArm:1.5,fadeFrac:.35,stallSec:480,maxHoldMin:45,cooldownMin:30,maxOpen:3,maxPerMin:2,cost:.1};
+const RANGE={pollMs:[1000,10000],minVol:[0,1e10],minMove:[.1,20],minZ:[1,30],minVolx:[1,50],maxPre:[0,20],minCont:[-3,5],maxPull:[0,5],maxCoil:[.2,20],minMtf:[0,3],minTier:[0,3],majorScale:[.1,1],tp:[.1,50],sl:[.1,20],fadeArm:[.05,20],fadeFrac:[.05,1],
+  stallSec:[60,3600],maxHoldMin:[1,240],cooldownMin:[1,240],maxOpen:[1,10],maxPerMin:[1,20],maxPerHour:[0,500],cost:[0,1]};
 const BOOL=["enabled","telegram","tgClose","auto","long","short","majors"];
 const KEEP=["enabled","telegram","tgClose","long","short","majors","maxPerHour","pollMs"];
 const MAJORS=new Set(["BTC","ETH"]);
@@ -72,20 +73,20 @@ const loose=S=>({...S,minMove:Math.min(S.minMove,.35),minZ:Math.min(S.minZ,3),mi
 /* stage 2: the confirmation test on a candidate's decision numbers d (dir +1 long / -1 short) - shared by the live trader and the learner */
 export function pass(d,S,major){
   const mm=S.minMove*(major?S.majorScale:1);
-  return Math.abs(d.r60)>=mm&&d.z>=S.minZ&&d.volx>=S.minVolx&&d.dir*d.pre<=S.maxPre&&d.q>=S.minVol&&d.cont>=S.minCont&&d.pull<=S.maxPull&&d.r10d>=-.05;
+  return Math.abs(d.r60)>=mm&&d.z>=S.minZ&&d.volx>=S.minVolx&&d.dir*d.pre<=S.maxPre&&d.q>=S.minVol&&d.cont>=S.minCont&&d.pull<=S.maxPull&&d.r10d>=-.05&&(d.coil==null||d.coil<=S.maxCoil)&&(d.mtf||0)>=S.minMtf&&(d.dir<0||(d.tier||0)>=S.minTier);
 }
 /* the first confirmation rule a spike failed, in plain words (null = passed) */
 export function why(d,S,major){
   const mm=S.minMove*(major?S.majorScale:1);
   if(Math.abs(d.r60)<mm)return"move too small";if(d.z<S.minZ)return"not unusual enough for this coin";if(d.volx<S.minVolx)return"volume jump too small";
-  if(d.dir*d.pre>S.maxPre)return"already ran before";if(d.q<S.minVol)return"coin too thin";if(d.cont<S.minCont)return"move did not hold";if(d.pull>S.maxPull)return"pulled back too much";if(d.r10d<-.05)return"turned against us";return null;
+  if(d.dir*d.pre>S.maxPre)return"already ran before";if(d.q<S.minVol)return"coin too thin";if(d.cont<S.minCont)return"move did not hold";if(d.pull>S.maxPull)return"pulled back too much";if(d.coil!=null&&d.coil>S.maxCoil)return"was not quiet before";if((d.mtf||0)<S.minMtf)return"5m/15m/1h not aligned";if(d.dir>0&&(d.tier||0)<S.minTier)return"not an Early Pump Setup";if(d.r10d<-.05)return"turned against us";return null;
 }
-/* stage 3: when a paper trade closes (g = gross % now, mfe = best gross so far, age in seconds) - shared by the live trader and the simulator */
+/* stage 3: when a signal closes (g = gross % now, mfe = best gross so far, age in seconds) - shared by the live trader and the simulator */
 export function exitReason(g,mfe,age,P){
   if(g<=-P.sl)return"STOP";
   if(g>=P.tp)return"TARGET";
   if(mfe>=P.fadeArm&&mfe-g>=P.fadeFrac*mfe)return"TRAIL";
-  if(age>=P.stallSec&&mfe<.15)return"NO FOLLOW-THROUGH";
+  if(age>=P.stallSec&&mfe<.3)return"NO FOLLOW-THROUGH";
   if(age>=P.maxHoldMin*60)return"TIME";
   return null;
 }
@@ -101,22 +102,22 @@ function sim(c,P,cost){
   }
   return g-cost;
 }
-const FM=[.35,.5,.7,1],FZ=[3,4,5,6.5],FV=[1.8,2.5,3.5,5],FQ=[2e5,1e6,3e6],FP=[.25,.4,.6,1],FC=[-.15,0,.15];
-const EXITS=[];for(const[tp,sl]of[[.8,.5],[1.2,.6],[1.6,.8],[2.5,1.1]])for(const h of[5,8])EXITS.push({tp,sl,fadeArm:r2(tp*.33),fadeFrac:.45,stallSec:h===5?90:150,maxHoldMin:h});
-const EXKEYS=["tp","sl","fadeArm","fadeFrac","stallSec","maxHoldMin"],FKEYS=["minMove","minZ","minVolx","minVol","minCont","maxPull"];
+const FM=[.5,.8,1.2],FZ=[3,4.5,6],FV=[1.8,2.5,4],FQ=[1e6,3e6],FP=[.25,.4],FC=[0,.15],FCO=[1,2,3.5],FMT=[2,3],FT=[0,1,2];
+const EXITS=[[.8,1.0,.35,6,30,240],[1.2,1.5,.35,10,45,480],[1.5,2,.4,10,45,600],[1,1.2,.3,5,20,300],[.7,.8,.4,2.5,12,180]].map(([sl,arm,frac,tp,h,st])=>({tp,sl,fadeArm:arm,fadeFrac:frac,stallSec:st,maxHoldMin:h}));
+const EXKEYS=["tp","sl","fadeArm","fadeFrac","stallSec","maxHoldMin"],FKEYS=["minMove","minZ","minVolx","minVol","minCont","maxPull","maxCoil","minMtf","minTier"];
 
-export function createNextra({app,ticks,alerts,logErr=()=>{},autostart=true}){
+export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autostart=true}){
   const DIR=process.env.DATA_DIR||"./data",FILE=DIR+"/nextra.json",CFILE=DIR+"/nextra-cands.json";
   let db={settings:{...DEF},open:[],closed:[]},cdb={done:[],tune:null,lastApply:0,total:0};
   try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));if(d)db={settings:migrate(d.settings),open:Array.isArray(d.open)?d.open:[],closed:Array.isArray(d.closed)?d.closed:[]};}catch{}
-  try{const d=JSON.parse(fs.readFileSync(CFILE,"utf8"));if(d&&Array.isArray(d.done))cdb={done:d.done.slice(-800),tune:d.tune||null,lastApply:d.lastApply||0,total:d.total||d.done.length};}catch{}
+  try{const d=JSON.parse(fs.readFileSync(CFILE,"utf8"));if(d&&d.v===VER&&Array.isArray(d.done))cdb={done:d.done.slice(-500),tune:d.tune||null,lastApply:d.lastApply||0,total:d.total||d.done.length};}catch{}
   const rej=[],bufs=new Map(),cool=new Map(),cands=new Map(),opens=[],tgSent=[];
   const st={lastPoll:0,coins:0,error:"",polls:0,signals:0,running:false,note:"",lastMs:0,rejected:0};
   let dirty=false,saveT=null,cdirty=false,csaveT=null,tuning=false,newSince=0,lastTune=0;
   const save=()=>{dirty=true;if(saveT)return;saveT=setTimeout(flush,5000);};
-  const csave=()=>{cdirty=true;if(csaveT)return;csaveT=setTimeout(cflush,60000);};
+  const csave=()=>{cdirty=true;if(csaveT)return;csaveT=setTimeout(cflush,180000);};
   function flush(){saveT=null;if(dirty){dirty=false;try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(FILE+".tmp",JSON.stringify({settings:db.settings,open:db.open,closed:db.closed.slice(0,1000)}));fs.renameSync(FILE+".tmp",FILE);}catch(e){logErr(e);}}cflush();}
-  function cflush(){csaveT=null;if(!cdirty)return;cdirty=false;try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(CFILE+".tmp",JSON.stringify(cdb));fs.renameSync(CFILE+".tmp",CFILE);}catch(e){logErr(e);}}
+  function cflush(){csaveT=null;if(!cdirty)return;cdirty=false;try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(CFILE+".tmp",JSON.stringify({v:VER,...cdb}));fs.renameSync(CFILE+".tmp",CFILE);}catch(e){logErr(e);}}
 
   const tg=async text=>{try{if(alerts&&alerts.sendTelegram)await alerts.sendTelegram(text);}catch(e){logErr(e);}};
   const fmtP=p=>p>=100?p.toFixed(2):p>=1?p.toFixed(4):p>=.01?p.toFixed(5):p.toPrecision(4);
@@ -128,7 +129,7 @@ export function createNextra({app,ticks,alerts,logErr=()=>{},autostart=true}){
     db.open.unshift(tr);opens.push(t);st.signals++;save();
     const cap=S.maxPerHour;while(tgSent.length&&t-tgSent[0]>HOUR)tgSent.shift();
     if(S.telegram&&(!cap||tgSent.length<cap)){tgSent.push(t);
-      tg((side==="LONG"?"🟢 NEXTRA BUY (LONG) ":"🔴 NEXTRA SELL (SHORT) ")+c.base+"/USDT\nPrice "+fmtP(price)+" · "+(d.r60>=0?"+":"")+d.r60.toFixed(2)+"% in 60 s · volume "+d.volx.toFixed(1)+"× normal · move held for "+DEC+" s\nPaper plan: target "+S.tp+"% · stop "+S.sl+"% · max "+S.maxHoldMin+" min\n(fast scalp signal, not financial advice)");}
+      tg((side==="LONG"?"🟢 NEXTRA BUY (LONG) ":"🔴 NEXTRA SELL (SHORT) ")+c.base+"/USDT\nPrice "+fmtP(price)+" · "+(d.r60>=0?"+":"")+d.r60.toFixed(2)+"% in 60 s · volume "+d.volx.toFixed(1)+"× normal · move held for "+DEC+" s\nPlan: stop -"+S.sl+"% · trailing exit after +"+S.fadeArm+"% · up to "+S.maxHoldMin+" min · coin was quiet before, 5m/15m/1h agree\n(signal, not financial advice)");}
     return tr;
   }
   function closeTrade(tr,reason,t,S){
@@ -157,6 +158,9 @@ export function createNextra({app,ticks,alerts,logErr=()=>{},autostart=true}){
     const pB=c.p0/(1+c.f0.r60/100),rise=dir*(peak-pB);
     /* size / unusualness / volume are measured NOW (the move is still developing when the candidate is first seen); "pre" is from before the spike */
     c.d={dir,r60:r3(f.r60),z:r2(f.z),volx:r2(Math.max(f.volx,c.f0.volx)),pre:r3(c.f0.pre),q:Math.round(c.f0.q),cont:r3(dir*(pD/c.p0-1)*100),pull:r3(rise>0?Math.max(0,dir*(peak-pD)/rise):1),r10d:r3(dir*f.r10)};
+    const cx=ctx(c.sym)||{};
+    let hi=-Infinity,lo=Infinity;for(let i=0;i<b.t.length;i++){const a=c.t0-b.t[i];if(a>=60000&&a<=600000){if(b.p[i]>hi)hi=b.p[i];if(b.p[i]<lo)lo=b.p[i];}}
+    c.d.coil=hi>0&&lo<Infinity?r2((hi/lo-1)*100):null;c.d.mtf=dir>0?(cx.up||0):(cx.dn||0);c.d.tier=cx.tier||0;
     c.pdp=r3(pc);c.ddt=Math.round(dt);
     const major=MAJORS.has(c.base);
     if(!pass(c.d,S,major)){st.rejected++;rej.unshift({base:c.base,side:dir>0?"LONG":"SHORT",why:why(c.d,S,major),r60:c.d.r60,z:c.d.z,volx:c.d.volx,cont:c.d.cont,pull:c.d.pull,t});if(rej.length>6)rej.length=6;return;}
@@ -169,10 +173,10 @@ export function createNextra({app,ticks,alerts,logErr=()=>{},autostart=true}){
       if(!row){if(t-c.seen>30000)cands.delete(sym);continue;}
       c.seen=t;const dt=(t-c.t0)/1000,pc=(row.price/c.p0-1)*100;
       if(!c.d&&dt>=DEC){decide(c,row,t,S,pc,dt);if(!cands.has(sym))continue;}
-      if(t-c.lastS>=3500||(c.d&&!c.path.length)){c.lastS=t;c.path.push([Math.round(dt),r3(pc)]);}
+      if(t-c.lastS>=(c.d?10000:3500)||(c.d&&!c.path.length)){c.lastS=t;c.path.push([Math.round(dt),r3(pc)]);}
       if(dt>=TRACK){
         cands.delete(sym);
-        if(c.d&&c.path.length>5){cdb.done.push({sym,base:c.base,t0:c.t0,major:MAJORS.has(c.base),d:c.d,pdp:c.pdp,ddt:c.ddt,path:c.path.filter(x=>x[0]>=c.ddt)});cdb.total++;newSince++;if(cdb.done.length>800)cdb.done.splice(0,cdb.done.length-800);csave();}
+        if(c.d&&c.path.length>5){cdb.done.push({sym,base:c.base,t0:c.t0,major:MAJORS.has(c.base),d:c.d,pdp:c.pdp,ddt:c.ddt,path:c.path.filter(x=>x[0]>=c.ddt)});cdb.total++;newSince++;if(cdb.done.length>500)cdb.done.splice(0,cdb.done.length-500);csave();}
       }
     }
   }
@@ -193,7 +197,7 @@ export function createNextra({app,ticks,alerts,logErr=()=>{},autostart=true}){
     track(rowMap,t,S);
     const L=loose(S);
     for(const[sym,b]of bufs){
-      if(cands.size>=80)break;
+      if(cands.size>=120)break;
       if(!rowMap.has(sym)||cands.has(sym))continue;
       const major=MAJORS.has(b.base);if(major&&!S.majors)continue;
       if(t-(cool.get(sym)||0)<S.cooldownMin*MIN||db.open.some(x=>x.sym===sym))continue;
@@ -215,16 +219,16 @@ export function createNextra({app,ticks,alerts,logErr=()=>{},autostart=true}){
       const pols=[...EXITS],nets=pols.map(P=>C.map(c=>sim(c,P,cost)));
       const curNet=C.map(c=>sim(c,S,cost)),curIdx=C.map((c,i)=>i).filter(i=>pass(C[i].d,S,C[i].major));
       let best=null,iter=0;
-      for(const mm of FM)for(const z of FZ)for(const v of FV)for(const q of FQ)for(const pl of FP)for(const cn of FC){
-        const F={minMove:mm,minZ:z,minVolx:v,minVol:q,minCont:cn,maxPull:pl,maxPre:S.maxPre,majorScale:S.majorScale};
+      for(const mm of FM)for(const z of FZ)for(const v of FV)for(const q of FQ)for(const pl of FP)for(const cn of FC)for(const co of FCO)for(const mt of FMT)for(const ti of FT){
+        const F={minMove:mm,minZ:z,minVolx:v,minVol:q,minCont:cn,maxPull:pl,maxCoil:co,minMtf:mt,minTier:ti,maxPre:S.maxPre,majorScale:S.majorScale};
         const ids=[];for(let i=0;i<split;i++)if(pass(C[i].d,F,C[i].major))ids.push(i);
-        if(ids.length>=15)for(let e=0;e<nets.length;e++){
+        if(ids.length>=20)for(let e=0;e<nets.length;e++){
           let n=0,s=0,s2=0;for(const i of ids){const x=nets[e][i];if(x==null)continue;n++;s+=x;s2+=x*x;}
-          if(n<15)continue;const avg=s/n;if(avg<=0)continue;
+          if(n<20)continue;const avg=s/n;if(avg<=0)continue;
           const sd=Math.sqrt(Math.max(0,s2/n-avg*avg)),score=avg-sd/Math.sqrt(n);
           if(!best||score>best.score)best={score,F,e};
         }
-        if(++iter%250===0)await new Promise(r=>setImmediate(r));
+        if(++iter%120===0)await new Promise(r=>setImmediate(r));
       }
       const rs=(arr,lo,hi,F,net)=>{const o=[];for(let i=lo;i<hi;i++)if(pass(C[i].d,F,C[i].major)&&net[i]!=null)o.push(net[i]);return st2(o);};
       const mine=(lo,hi)=>{const o=[];for(const i of curIdx)if(i>=lo&&i<hi&&curNet[i]!=null)o.push(curNet[i]);return st2(o);};
@@ -235,7 +239,7 @@ export function createNextra({app,ticks,alerts,logErr=()=>{},autostart=true}){
         for(const k of FKEYS)set[k]=F[k];for(const k of EXKEYS)set[k]=P[k];
         const tr=rs(C,0,split,F,net),te=rs(C,split,C.length,F,net),al=rs(C,0,C.length,F,net);
         out.best={set,train:tr,test:te,all:al};
-        out.proven=te.n>=12&&te.avg>.05&&te.avg>(curS.test.avg==null?-9:curS.test.avg);
+        out.proven=te.n>=12&&te.avg>.15&&te.avg>(curS.test.avg==null?-9:curS.test.avg);
         out.msg=out.proven?"Found a setting that is also profitable on "+te.n+" spikes it never saw ("+te.avg+"% avg after costs). Apply it, or leave Auto on.":
           te.n<12?"A candidate exists, but only "+te.n+" unseen spikes passed it - too few to trust. Keep collecting.":
           "Best setting on the old spikes did not hold on the newest ones ("+te.avg+"% avg) - not proven, not applied.";

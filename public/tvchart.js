@@ -81,7 +81,28 @@ function buildCharts(){
   priceChart.subscribeCrosshairMove(p=>{legend(p&&p.time?p.time:null);if(xs||!rsiChart)return;xs=true;try{if(p&&p.time){const v=rsiMap.get(p.time);if(v!=null)rsiChart.setCrosshairPosition(v,p.time,rSeries);}else rsiChart.clearCrosshairPosition();}catch{}xs=false;});
   priceChart.subscribeClick(onClick);
 }
-function destroyCharts(){for(const c of[priceChart,rsiChart]){try{c&&c.remove();}catch{}}priceChart=rsiChart=main=vSeries=mSeries=rSeries=hLine=null;drawRefs=[];lastTime=0;}
+/* smooth candles: the newest bar glides from what is shown to the new open / high / low / close (and volume) instead of jumping, and a fresh bar grows out of its open - like an exchange chart */
+let shown=null,gl=0;
+const lerp=(a,b,k)=>a+(b-a)*k,easeOut=k=>1-Math.pow(1-k,3);
+function glide(tm,tv){
+  const my=++gl,reduce=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const apply=(m,v)=>{try{main.update(m);vSeries.update(v);}catch{}};
+  const same=shown&&shown.m.time===tm.time;
+  if(reduce||document.hidden||!main||!vSeries){apply(tm,tv);shown={m:tm,v:tv};return;}
+  const o=tm.open!==undefined?tm.open:tm.value;
+  const from=same?shown:{m:tm.open!==undefined?{...tm,high:o,low:o,close:o}:{...tm,value:o},v:{...tv,value:0}};
+  const t0=performance.now(),dur=1100;
+  const step=now=>{
+    if(my!==gl||!main)return;
+    const k=easeOut(Math.min(1,(now-t0)/dur));
+    const m=tm.open!==undefined?{...tm,high:lerp(from.m.high,tm.high,k),low:lerp(from.m.low,tm.low,k),close:lerp(from.m.close,tm.close,k)}:{...tm,value:lerp(from.m.value,tm.value,k)};
+    const v={...tv,value:lerp(from.v.value||0,tv.value||0,k)};
+    apply(m,v);shown={m,v};
+    if(k<1)requestAnimationFrame(step);else shown={m:tm,v:tv};
+  };
+  requestAnimationFrame(step);
+}
+function destroyCharts(){gl++;shown=null;for(const c of[priceChart,rsiChart]){try{c&&c.remove();}catch{}}priceChart=rsiChart=main=vSeries=mSeries=rSeries=hLine=null;drawRefs=[];lastTime=0;}
 
 /* ---------- data ---------- */
 function msg(t){const m=$("tv-msg");if(m){m.textContent=t||"";m.style.display=t?"flex":"none";}}
@@ -98,10 +119,12 @@ async function load(full){
     if(rs)rsiMap=new Map(rs.filter(x=>x.value!=null).map(x=>[x.time,x.value]));
     if(full||!lastTime){
       const pf=precisionFor(cs.at(-1).close);for(const s of[main])s.applyOptions({priceFormat:{type:"price",precision:pf,minMove:1/10**pf}});
-      main.setData(md);vSeries.setData(vd);mSeries.setData(ma);if(rSeries)rSeries.setData(rs);
+      gl++;main.setData(md);vSeries.setData(vd);mSeries.setData(ma);if(rSeries)rSeries.setData(rs);shown={m:md[md.length-1],v:vd[vd.length-1]};
       const n=cs.length,span=innerWidth<700?70:130;priceChart.timeScale().setVisibleLogicalRange({from:Math.max(-2,n-span),to:n+6});
       renderDrawings();drawMarks();
-    }else cs.forEach((c,i)=>{if(c.time>=lastTime){main.update(md[i]);vSeries.update(vd[i]);mSeries.update(ma[i]);if(rSeries)rSeries.update(rs[i]);}});
+    }else cs.forEach((c,i)=>{if(c.time>=lastTime){
+      if(i===cs.length-1)glide(md[i],vd[i]);else{main.update(md[i]);vSeries.update(vd[i]);}
+      mSeries.update(ma[i]);if(rSeries)rSeries.update(rs[i]);}});
     lastTime=cs.at(-1).time;msg("");legend(null);head();loadHits(full);
   }catch(e){if(my===token)msg(e.message);}
 }
