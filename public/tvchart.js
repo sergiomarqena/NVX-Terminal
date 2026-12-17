@@ -31,7 +31,7 @@ const kfmt=n=>n>=1e9?(n/1e9).toFixed(2)+"B":n>=1e6?(n/1e6).toFixed(2)+"M":n>=1e3
 const precisionFor=p=>p>0?Math.max(2,Math.min(10,4-Math.floor(Math.log10(p)))):2;
 const fmtP=v=>v==null||!isFinite(v)?"—":v.toFixed(precisionFor(Math.abs(v)||1));
 
-let root=null,priceChart=null,rsiChart=null,main=null,vSeries=null,mSeries=null,rSeries=null,hLine=null,timer=null,tick=null,token=0,syncing=false;
+let root=null,priceChart=null,rsiChart=null,main=null,vSeries=null,mSeries=null,rSeries=null,hLines=[],timer=null,tick=null,token=0,syncing=false;
 let xs=false,rsiMap=new Map(),cache=[],byTime=new Map(),lastTime=0,hits=[],hitsSym="",hitsAt=0,tool=null,pending=null,drawRefs=[],snap=[],goldSyms=[],snapAt=0,isOpen=false,wlQ="";
 
 /* ---------- indicators ---------- */
@@ -102,7 +102,8 @@ function glide(tm,tv){
   };
   requestAnimationFrame(step);
 }
-function destroyCharts(){gl++;shown=null;for(const c of[priceChart,rsiChart]){try{c&&c.remove();}catch{}}priceChart=rsiChart=main=vSeries=mSeries=rSeries=hLine=null;drawRefs=[];lastTime=0;}
+function clearHLines(){for(const l of hLines){try{priceChart.removeSeries(l);}catch{}}hLines=[];}
+function destroyCharts(){gl++;shown=null;for(const c of[priceChart,rsiChart]){try{c&&c.remove();}catch{}}priceChart=rsiChart=main=vSeries=mSeries=rSeries=null;hLines=[];drawRefs=[];lastTime=0;}
 
 /* ---------- data ---------- */
 function msg(t){const m=$("tv-msg");if(m){m.textContent=t||"";m.style.display=t?"flex":"none";}}
@@ -150,11 +151,14 @@ function drawMarks(){
   if(!main||!cache.length)return;
   try{
     const hs=P.marks?(hits||[]).filter(h=>h.p>0).sort((a,b)=>a.t-b.t):[];
-    if(!hs.length){main.setMarkers([]);if(hLine){priceChart.removeSeries(hLine);hLine=null;}return;}
+    if(!hs.length){main.setMarkers([]);clearHLines();return;}
     const held=new Map();for(const h of hs){const s=candleOf(h.t);if(s==null)continue;held.set(s,(held.has(s)?held.get(s):true)&&!!h.held);}
     main.setMarkers([...held].sort((a,b)=>a[0]-b[0]).map(([s,hd])=>({time:s,position:"inBar",shape:"circle",color:hd?"#7f8ea3":"#19d68f",size:2})));
-    if(!hLine)hLine=priceChart.addLineSeries({color:"#19d68f",lineWidth:2,priceLineVisible:false,lastValueVisible:true,crosshairMarkerVisible:false,title:"alert"});
-    const tN=cache.at(-1).time,from=candleOf(hs[0].t)??cache[0].time;hLine.setData(from<tN?[{time:from,value:hs[0].p},{time:tN,value:hs[0].p}]:[{time:tN,value:hs[0].p}]);
+    /* one level line per 24 h (the first alert of each day-window), not one per re-alert; the newest 7 windows are drawn */
+    clearHLines();const tN=cache.at(-1).time,groups=[];
+    for(const h of hs){const g=groups[groups.length-1];if(!g||h.t-g.t>=864e5)groups.push({t:h.t,p:h.p});}
+    groups.slice(-7).forEach((g,i,a)=>{const from=candleOf(g.t)??cache[0].time,ln=priceChart.addLineSeries({color:"#19d68f",lineWidth:i===a.length-1?2:1,lineStyle:i===a.length-1?0:2,priceLineVisible:false,lastValueVisible:i===a.length-1,crosshairMarkerVisible:false,title:i===a.length-1?"alert":""});
+      ln.setData(from<tN?[{time:from,value:g.p},{time:tN,value:g.p}]:[{time:tN,value:g.p}]);hLines.push(ln);});
   }catch{}
 }
 

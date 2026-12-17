@@ -341,5 +341,5 @@ export function createHunt({app,coins,alerts,fetchRows,logErr,settings}){
   });
   /* keep learning by itself: measure new alerts every 30 min (the first time a few minutes after start) */
   setTimeout(()=>{run(AUTO_RUN);setInterval(()=>run(AUTO_RUN),AUTO_EVERY);},5*MIN);
-  return{run,score,feats:latest,retrain,buildReport:o=>buildReport(Object.values(db.recs),o),flush:save,model:()=>db.model};
+  return{purge:ex=>{let n=0;for(const k of Object.keys(db.recs))if(ex(db.recs[k].sym)){delete db.recs[k];n++;}if(n)save();return n;},run,score,feats:latest,retrain,buildReport:o=>buildReport(Object.values(db.recs),o),flush:save,model:()=>db.model};
 }

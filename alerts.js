@@ -326,5 +326,5 @@ export function createAlerts(ctx){
 
   function upsertManaged(key,body){const old=db.rules.find(r=>r.managed===key);const r={...clean(body,old&&old.id),managed:key,createdAt:old?old.createdAt:Date.now(),enabled:old?old.enabled:true};
     if(old){forget(old.id);db.rules[db.rules.indexOf(old)]=r;}else{if(db.rules.length>=30)throw Error("Maximum 30 alerts.");db.rules.push(r);}save();return r;}
-  return{evaluate,reseed,explain,status,upsertManaged,rules:()=>db.rules,settings:()=>db.settings,sendTelegram,auth,golden:()=>db.golden,allHits:()=>db.hits,hitsOf:s=>(db.hits[s]||[]).map(h=>({t:h.t,p:h.p,tf:h.tf,held:!!h.held,rule:h.rule}))};
+  return{purge:ex=>{let n=0;const bad=g=>ex(g.symbol||g.sym);const g0=db.golden.length;db.golden=db.golden.filter(g=>!bad(g));n+=g0-db.golden.length;for(const k of Object.keys(db.hits))if(ex(k)){delete db.hits[k];n++;}const l0=db.log.length;db.log=db.log.filter(x=>!ex(x.symbol));n+=l0-db.log.length;if(n){save();try{broadcast("golden",goldPublic());}catch{}}return n;},evaluate,reseed,explain,status,upsertManaged,rules:()=>db.rules,settings:()=>db.settings,sendTelegram,auth,golden:()=>db.golden,allHits:()=>db.hits,hitsOf:s=>(db.hits[s]||[]).map(h=>({t:h.t,p:h.p,tf:h.tf,held:!!h.held,rule:h.rule}))};
 }

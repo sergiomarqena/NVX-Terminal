@@ -26,7 +26,8 @@ const baseOpts=(h)=>({autoSize:true,layout:{background:{type:"solid",color:pal()
 function retheme(){const p=pal();for(const c of[priceChart,rsiChart]){try{c&&c.applyOptions({layout:{background:{type:"solid",color:p.bg},textColor:p.text},grid:{vertLines:{color:p.grid},horzLines:{color:p.grid}},rightPriceScale:{borderColor:p.border},timeScale:{borderColor:p.border}});}catch{}}try{rSeries&&rSeries.applyOptions({color:p.rsi});mSeries&&mSeries.applyOptions({color:p.ma});}catch{}}
 window.NvxChartTheme=retheme;
 /* alert marks: a green circle on every candle an alert fired on, and a horizontal line at the FIRST alert's price running to the right */
-let hits=[],hitsSym="",hitsAt=0,hLine=null;
+let hits=[],hitsSym="",hitsAt=0,hLines=[];
+function clearHLines(){for(const l of hLines){try{priceChart.removeSeries(l);}catch{}}hLines=[];}
 async function loadHits(force){
   if(!force&&symbol===hitsSym&&Date.now()-hitsAt<20000)return;
   const sym=symbol;hitsAt=Date.now();
@@ -39,17 +40,19 @@ function drawHits(){
   /* the candle a moment falls in = the last candle that opened at or before it (works for any interval) */
   const candleOf=ms=>{const s=ms/1000;if(s<t0||s>tN+(cache.length>1?cache[1].time-cache[0].time:3600))return null;let lo=0,hi=cache.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(cache[m].time<=s)lo=m;else hi=m-1;}return cache[lo].time;};
   try{
-    if(!hs.length){cSeries.setMarkers([]);if(hLine)hLine.setData([]);return;}
+    if(!hs.length){cSeries.setMarkers([]);clearHLines();return;}
     const seen=new Set(),mk=[];
     const held=new Map();for(const h of hs){const s=candleOf(h.t);if(s==null)continue;held.set(s,(held.has(s)?held.get(s):true)&&!!h.held);}
     for(const[s,hd]of[...held].sort((a,b)=>a[0]-b[0])){seen.add(s);mk.push({time:s,position:"inBar",shape:"circle",color:hd?"#7f8ea3":GREEN,size:2});}
     cSeries.setMarkers(mk);
-    if(!hLine)hLine=priceChart.addLineSeries({color:GREEN,lineWidth:2,priceLineVisible:false,lastValueVisible:true,crosshairMarkerVisible:false,title:"alert"});
-    const p0=hs[0].p,from=candleOf(hs[0].t)??t0;
-    hLine.setData(from<tN?[{time:from,value:p0},{time:tN,value:p0}]:[{time:tN,value:p0}]);
+    /* one level line per 24 h (the first alert of each day-window), not one per re-alert; the newest 7 windows are drawn */
+    clearHLines();const groups=[];
+    for(const h of hs){const g=groups[groups.length-1];if(!g||h.t-g.t>=864e5)groups.push({t:h.t,p:h.p});}
+    groups.slice(-7).forEach((g,i,a)=>{const from=candleOf(g.t)??t0,ln=priceChart.addLineSeries({color:GREEN,lineWidth:i===a.length-1?2:1,lineStyle:i===a.length-1?0:2,priceLineVisible:false,lastValueVisible:i===a.length-1,crosshairMarkerVisible:false,title:i===a.length-1?"alert":""});
+      ln.setData(from<tN?[{time:from,value:g.p},{time:tN,value:g.p}]:[{time:tN,value:g.p}]);hLines.push(ln);});
   }catch{}
 }
-function destroy(){clearInterval(timer);timer=null;token++;for(const c of[priceChart,rsiChart]){try{c&&c.remove();}catch{}}priceChart=rsiChart=cSeries=vSeries=mSeries=rSeries=null;lastTime=0;cache=[];hLine=null;hits=[];hitsSym="";}
+function destroy(){clearInterval(timer);timer=null;token++;for(const c of[priceChart,rsiChart]){try{c&&c.remove();}catch{}}priceChart=rsiChart=cSeries=vSeries=mSeries=rSeries=null;hLines=[];lastTime=0;cache=[];hits=[];hitsSym="";}
 function build(box){
   box.innerHTML='<div class="chart-bar"><b id="chart-title"></b><button type="button" class="iv" id="chart-full" title="Open this coin in the full Chart tab" style="margin-left:6px">↗ Full chart</button><span class="vma"><i></i><label>Vol MA <input id="vma-len" type="number" inputmode="numeric" min="2" max="200" value="'+volLen+'"></label><span id="vma-val"></span></span><span class="ivs">'+IVS.map(v=>'<button class="iv" data-iv="'+v+'">'+v+"</button>").join("")+'</span></div><div class="chart-wrap"><div id="chart-price"></div><div id="chart-rsi"></div><div class="chart-msg" id="chart-msg">Loading chart…</div></div>';
   const pe=box.querySelector("#chart-price"),re=box.querySelector("#chart-rsi"),L=window.LightweightCharts;

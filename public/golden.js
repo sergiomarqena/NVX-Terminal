@@ -15,6 +15,17 @@ const live=sym=>typeof coins!=="undefined"?coins.get(sym):null;
 const set=()=>new Set(G.list.map(g=>g.symbol));
 let syms=set();
 const tfLabel=t=>t?(t.endsWith("m")?t:t.toUpperCase()):"";
+/* ---- sub-lists: New (just added) · Pumped (moved up after the alert) · Watch (not pumped yet, could still go in 1-2 days) ---- */
+const WATCH_MAX_H=72,WATCH_MIN_SINCE=-10;
+let tab="new",cfg={newH:2,pumpPct:8};
+try{const t=localStorage.getItem("nvx-golden-tab");if(["new","pumped","watch","all"].includes(t))tab=t;const c=JSON.parse(localStorage.getItem("nvx-golden-cfg")||"{}");if(c.newH>0)cfg.newH=Math.min(48,Number(c.newH));if(c.pumpPct>0)cfg.pumpPct=Math.min(100,Number(c.pumpPct));}catch{}
+const saveCfg=()=>{try{localStorage.setItem("nvx-golden-cfg",JSON.stringify(cfg));localStorage.setItem("nvx-golden-tab",tab);}catch{}};
+function metr(g){const c=live(g.symbol),p=c&&c.price>0?c.price:null;if(!(g.price>0))return{p,since:null,peak:null};const hi=Math.max(g.hi||0,p||0);return{p,since:p?(p/g.price-1)*100:null,peak:hi>0?(hi/g.price-1)*100:null};}
+/* every coin sits in exactly one of New / Pumped / Watch / Other (Other = dropped hard or older than 3 days, visible under All) */
+function catOf(g){const m=metr(g),ageH=(nowS()-g.addedAt)/3600000;if(m.peak!=null&&m.peak>=cfg.pumpPct)return"pumped";if(ageH<cfg.newH)return"new";if(ageH<=WATCH_MAX_H&&(m.since==null||m.since>=WATCH_MIN_SINCE))return"watch";return"other";}
+const TABS=[["new","🆕 New"],["pumped","🚀 Pumped"],["watch","👁 Watch 1–2 days"],["all","All"]];
+const EMPTY={new:"No coin was added in the last “New” window. When an alert fires, the coin shows up here first.",pumped:"No coin has moved up by the “Pumped” % since its alert yet.",watch:"No coin is waiting right now. Watch = alerted, not pumped yet, older than the New window, still not far below its alert price.",all:""};
+let catSig="";
 
 /* ---- server calls (changing the list needs the alert PIN, like every alert action) ---- */
 async function call(method,url,body){
@@ -44,14 +55,25 @@ async function load(){try{const r=await fetch("/api/golden",{cache:"no-store"});
 function render(){
   const body=$("g-body");if(!body)return;
   $("g-count").textContent=G.list.length;
-  $("g-sub").textContent=G.list.length?"Latest alert on top (a coin that alerts again jumps back to the top) · first alert time shown · % = move since the first alert":"Coins your alerts fired on — added automatically the moment the alert triggers";
+  $("g-sub").textContent=G.list.length?"New · Pumped after the alert · Watch (not pumped yet) · % = move since the first alert":"Coins your alerts fired on — added automatically the moment the alert triggers";
   $("g-exp").value=String(G.expireH);
   if(G.gate){const gt=G.gate;$("g-gate").checked=gt.on!==false;if(document.activeElement!==$("g-gs"))$("g-gs").value=gt.minScore;$("g-gc").value=String(gt.minConfirm);const st=G.gateStat||{};$("g-gstat").textContent=(st.pass||st.block)?"passed "+(st.pass||0)+" · held back "+(st.block||0):"";}$("g-clear").hidden=!G.list.length;
   $("golden-panel").classList.toggle("collapsed",!open);$("g-toggle").textContent=open?"▾ Hide":"▸ Show";$("g-toggle").setAttribute("aria-expanded",String(open));
   if(!open){body.innerHTML="";return;}
-  if(!G.list.length){body.innerHTML='<p class="g-empty">Nothing here yet. The next time one of your alerts fires on a coin, it appears in this list with the time it was added.<br><small>You can also add a coin yourself: open it and tap “Add to Golden ✦”.</small></p>';return;}
-  body.innerHTML='<div class="g-scroll"><table class="g-table"><thead><tr><th>Coin</th><th>First alert</th><th>Alert</th><th>RSI then → now</th><th>Price then</th><th>Price now</th><th>Since added</th><th>Peak</th><th>Dip</th><th></th></tr></thead><tbody>'+
-    G.list.map(g=>{
+  if(!G.list.length){catSig="";body.innerHTML='<p class="g-empty">Nothing here yet. The next time one of your alerts fires on a coin, it appears in this list with the time it was added.<br><small>You can also add a coin yourself: open it and tap “Add to Golden ✦”.</small></p>';return;}
+  const cats=G.list.map(g=>[g,catOf(g)]);catSig=cats.map(x=>x[0].symbol+":"+x[1]).join("|");
+  const cnt={new:0,pumped:0,watch:0,all:cats.length};cats.forEach(x=>{if(cnt[x[1]]!=null)cnt[x[1]]++;});
+  let rows=tab==="all"?cats.map(x=>x[0]):cats.filter(x=>x[1]===tab).map(x=>x[0]);
+  if(tab==="pumped")rows=rows.map(g=>[g,metr(g).peak||0]).sort((a,b)=>b[1]-a[1]).map(x=>x[0]);
+  if(tab==="watch")rows=rows.map(g=>[g,g.lp==null?-1:g.lp]).sort((a,b)=>b[1]-a[1]||(b[0].addedAt-a[0].addedAt)).map(x=>x[0]);
+  const bar='<div class="g-tabs" role="tablist">'+TABS.map(t=>'<button type="button" role="tab" class="chip'+(tab===t[0]?" active":"")+'" data-gtab="'+t[0]+'">'+t[1]+' <b>'+cnt[t[0]]+'</b></button>').join("")+
+    '<span class="g-cfg"><label title="Coins added within this many hours are “New”">New = last <input type="number" min="1" max="48" step="1" inputmode="numeric" id="g-cfg-new" value="'+cfg.newH+'"> h</label><label title="A coin is “Pumped” once its highest price since the alert is at least this much above the alert price">Pumped = peak ≥ <input type="number" min="1" max="100" step="1" inputmode="numeric" id="g-cfg-pump" value="'+cfg.pumpPct+'"> %</label></span></div>'+
+    (tab==="watch"&&G.expireH>0&&G.expireH<WATCH_MAX_H?'<p class="g-hint">“Remove after” is '+G.expireH+' h, so coins disappear before the 1–2 day watch is over. Set it to 3 days or more to keep them here.</p>':"")+
+    (tab==="watch"?'<p class="g-hint">Not pumped yet · older than '+cfg.newH+' h · up to 3 days old · not more than '+(-WATCH_MIN_SINCE)+'% below the alert price. Sorted by the AI % (Alert Learner), then newest.</p>':"")+
+    (tab==="pumped"?'<p class="g-hint">Already moved at least '+cfg.pumpPct+'% after the alert — biggest first. Late to buy these; they show what your alerts catch.</p>':"");
+  if(!rows.length){body.innerHTML=bar+'<p class="g-empty">'+esc(EMPTY[tab])+'</p>';bindTabs(body);return;}
+  body.innerHTML=bar+'<div class="g-scroll"><table class="g-table"><thead><tr><th>Coin</th><th>First alert</th><th>Alert</th><th>RSI then → now</th><th>Price then</th><th>Price now</th><th>Since added</th><th>Peak</th><th>Dip</th><th></th></tr></thead><tbody>'+
+    rows.map(g=>{
       const fresh=nowS()-g.addedAt<600000,re=g.count>1&&nowS()-(g.lastAt||0)<600000&&!fresh;
       return '<tr class="'+(fresh?"g-new":re?"g-new g-re":"")+'" data-sym="'+esc(g.symbol)+'">'+
       '<td class="g-coin"><b>'+esc(g.base)+'</b>'+(fresh?' <span class="g-x g-b-new">NEW</span>':"")+(re?' <span class="g-x g-b-re">RE-ALERT</span>':"")+(g.lp!=null?' <span class="g-x g-ai" title="Learned chance that this alert is a real pump (Alert Learner)">AI '+g.lp+'%</span>':"")+(g.count>1?' <span class="g-x" title="Fired '+g.count+' times · last '+esc(clock(g.lastAt))+' · '+esc(g.lastRule||"")+'">×'+g.count+'</span>':"")+(g.manual?' <span class="g-x man" title="Added by hand">hand</span>':"")+'</td>'+
@@ -60,14 +82,22 @@ function render(){
       '<td class="g-rsi">'+(g.rsi==null?"—":g.rsi.toFixed(1))+' → <b data-k="rsi">—</b></td>'+
       '<td>'+price(g.price)+'</td><td data-k="now">—</td><td data-k="since">—</td><td data-k="peak">—</td><td data-k="dip">—</td>'+
       '<td><button class="g-del" type="button" title="Remove from Golden Watchlist" data-del="'+esc(g.symbol)+'">✕</button></td></tr>';}).join("")+'</tbody></table></div>';
+  bindTabs(body);
   body.querySelectorAll("tr[data-sym]").forEach(tr=>tr.onclick=e=>{if(e.target.closest("[data-del]"))return;if(typeof openDetail==="function")openDetail(tr.dataset.sym);});
   body.querySelectorAll("[data-del]").forEach(b=>b.onclick=async e=>{e.stopPropagation();const d=await call("DELETE","/api/golden/"+encodeURIComponent(b.dataset.del));if(d)accept(d);});
   refreshLive();
+}
+function bindTabs(body){
+  body.querySelectorAll("[data-gtab]").forEach(b=>b.onclick=()=>{tab=b.dataset.gtab;saveCfg();render();});
+  const n=$("g-cfg-new"),pp=$("g-cfg-pump");
+  if(n)n.onchange=()=>{const v=Math.round(Number(n.value));if(v>=1&&v<=48){cfg.newH=v;saveCfg();}render();};
+  if(pp)pp.onchange=()=>{const v=Number(pp.value);if(v>=1&&v<=100){cfg.pumpPct=v;saveCfg();}render();};
 }
 /* prices change every few seconds: only the number cells are rewritten, rows and scrolling stay put */
 function refreshLive(){
   const body=$("g-body");if(!body||!open)return;
   const byS=new Map(G.list.map(g=>[g.symbol,g]));
+  if(G.list.length&&!(document.activeElement&&body.contains(document.activeElement)&&document.activeElement.tagName==="INPUT")&&G.list.map(g=>g.symbol+":"+catOf(g)).join("|")!==catSig){render();return;}
   body.querySelectorAll("tr[data-sym]").forEach(tr=>{
     const g=byS.get(tr.dataset.sym);if(!g)return;const c=live(g.symbol),p=c&&c.price>0?c.price:null,q=k=>tr.querySelector('[data-k="'+k+'"]');
     const cell=(k,txt,cls)=>{const n=q(k);if(n){n.textContent=txt;n.className=cls||"";if(k==="rsi")n.className="";}};

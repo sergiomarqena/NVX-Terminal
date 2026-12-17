@@ -242,5 +242,5 @@ export function createSetups({app,coins,radar,calc,fetchRows,trades,depth,alerts
     save();res.json({ok:true,settings:s});});
   app.delete("/api/setups/log",alerts.auth,(_q,res)=>{db.events=[];cur.clear();view={items:[],at:Date.now()};save();res.json({ok:true});});
 
-  return{evaluate,flush,tierOf:sym=>{const e=cur.get(sym);return e?RANK[e.tier]:0;},settings:S,db:()=>db,view:()=>view,stats,enr,rows:rowsC,depthH,tradeH,fundH};
+  return{purge:ex=>{const n0=db.events.length;db.events=db.events.filter(e=>!ex(e.symbol));for(const k of [...cur.keys()])if(ex(k))cur.delete(k);if(db.events.length!==n0)save();return n0-db.events.length;},evaluate,flush,tierOf:sym=>{const e=cur.get(sym);return e?RANK[e.tier]:0;},settings:S,db:()=>db,view:()=>view,stats,enr,rows:rowsC,depthH,tradeH,fundH};
 }

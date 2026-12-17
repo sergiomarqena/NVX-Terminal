@@ -362,5 +362,5 @@ export function createPumpLab({app,coins,get,rows,trades,klines,alerts,watch,rea
     setInterval(()=>{try{analyseLive();}catch(e){logErr(e);}},30*60000);setTimeout(()=>{try{analyseLive();}catch(e){logErr(e);}},90000);setTimeout(()=>{if(S().enabled)scanBoard().catch(logErr);},60000);
   }
   const boot=Date.now();
-  return{start,backfill,gateInfo,scoreMany,scanBoard,analyseLive,realDelta,flush:()=>{try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(FILE,JSON.stringify(db));}catch{}},db:()=>db};
+  return{purge:ex=>{const n=db.ev.length+db.ctl.length+db.live.length;db.ev=db.ev.filter(e=>!ex(e.s));db.ctl=db.ctl.filter(e=>!ex(e.s));db.live=db.live.filter(e=>!ex(e.s));const m=n-db.ev.length-db.ctl.length-db.live.length;if(m)save();return m;},start,backfill,gateInfo,scoreMany,scanBoard,analyseLive,realDelta,flush:()=>{try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(FILE,JSON.stringify(db));}catch{}},db:()=>db};
 }

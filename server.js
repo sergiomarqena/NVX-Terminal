@@ -157,6 +157,9 @@ const FIAT=new Set(["EUR","GBP","JPY","AUD","CAD","CHF","NZD","CNH","CNY","TRY",
 const EXTRA_EX=new Set(String(process.env.SCREENER_EXCLUDE||"").toUpperCase().split(/[,\s]+/).filter(Boolean));
 /* stocks, ETFs and commodity contracts that MEXC lists without the STOCK suffix (TESLA, SPY, SOXL ...) */
 const TRADFI=new Set("TESLA TSLA SPY QQQ TQQQ SQQQ DIA IWM SOXL SOXS SNXX MUU TSLL NVDL NVDA AAPL MSFT GOOGL AMZN MSTR GLD SLV USO UVXY XAU XAG XPT XPD SILVER USOIL UKOIL BRENT WTI NATGAS ALUMINUM".split(" "));
+/* MEXC marks its stock / ETF / index / commodity / oil / pre-IPO contracts itself: type 2 and "mc-trade-zone-tradfi | Stock | usstocks | stockindex | ETF | metals | Commodities | OIL" plates (checked on the live contract list) */
+const TRADFI_PLATE=/^mc-trade-zone-(tradfi|stock|usstocks|stockindex|etf|metals|metalsfutures|commodities|oil|forex|fx|indices|index)$/i;
+const isTradfiContract=r=>Number(r.type)===2||(Array.isArray(r.conceptPlate)&&r.conceptPlate.some(p=>TRADFI_PLATE.test(String(p))));
 const nonCrypto=base=>{const b=String(base||"").toUpperCase();return /STOCK$/.test(b)||FIAT.has(b)||TRADFI.has(b)||EXTRA_EX.has(b);};
 let excludedNames=[];
 const MULT=/^(1000000|100000|10000|1000|1M)(?=[A-Z])/;
@@ -171,7 +174,7 @@ async function futRows(){
   const rows=await futGet("/api/v1/contract/ticker"),arr=Array.isArray(rows)?rows:rows?[rows]:[],out=[],ex=[];
   /* a brand-new listing is missing from the contract list: reload it (at most once a minute) so new coins show up within one universe refresh instead of up to an hour later */
   if(arr.some(r=>r.symbol&&!contractInfo.has(r.symbol))&&Date.now()-lastContractsTry>60000){lastContractsTry=Date.now();try{await refreshContracts();}catch(e){logErr(e);}}
-  for(const r of arr){const sym=String(r.symbol||""),info=contractInfo.get(sym);if(!info)continue;if(nonCrypto(info.base)){ex.push(info.base);continue;}const price=num(r.lastPrice);if(!(price>0))continue;
+  for(const r of arr){const sym=String(r.symbol||""),info=contractInfo.get(sym);if(!info)continue;if(info.tradfi||nonCrypto(info.base)){ex.push(info.base);continue;}const price=num(r.lastPrice);if(!(price>0))continue;
     const m=info.base.match(MULT),mult=m?(m[1]==="1M"?1e6:Number(m[1])):1;
     out.push({symbol:sym.replace("_",""),base:info.base,mbase:m?info.base.slice(m[1].length):info.base,mult,fsym:sym,price,change24h:num(r.riseFallRate)*100,
       quoteVolume:num(r.amount24)||num(r.volume24)*info.size*price,high24h:num(r.high24Price),low24h:num(r.lower24Price),funding:r.fundingRate==null?null:num(r.fundingRate)*100,hasFutures:true});}
@@ -210,7 +213,7 @@ async function refreshTickers(){
 
 /* ---- MEXC futures open interest ------------------------------------------------------------- */
 async function futGet(path){const r=await fetch(FUT+path,{headers:{"user-agent":"NORDVEX-RSI-Screener/2.0"},signal:AbortSignal.timeout(15000)});if(!r.ok)throw new Error("MEXC futures HTTP "+r.status+" "+path);const d=await r.json();if(d.success===false||(d.code!==undefined&&d.code!==0&&d.code!==200))throw new Error("MEXC futures "+d.code+": "+(d.message||"request failed"));return d.data;}
-async function refreshContracts(){const rows=await futGet("/api/v1/contract/detail"),arr=Array.isArray(rows)?rows:rows?[rows]:[],next=new Map(),info=new Map();for(const r of arr){if(r.quoteCoin&&r.quoteCoin!=="USDT")continue;if(r.state!==undefined&&Number(r.state)!==0)continue;if(num(r.contractSize)>0){next.set(r.symbol,num(r.contractSize));info.set(r.symbol,{size:num(r.contractSize),base:String(r.baseCoin||r.symbol.split("_")[0])});}}contractMeta=next;contractInfo=info;}
+async function refreshContracts(){const rows=await futGet("/api/v1/contract/detail"),arr=Array.isArray(rows)?rows:rows?[rows]:[],next=new Map(),info=new Map();for(const r of arr){if(r.quoteCoin&&r.quoteCoin!=="USDT")continue;if(r.state!==undefined&&Number(r.state)!==0)continue;if(num(r.contractSize)>0){next.set(r.symbol,num(r.contractSize));info.set(r.symbol,{size:num(r.contractSize),base:String(r.baseCoin||r.symbol.split("_")[0]),tradfi:isTradfiContract(r)});}}contractMeta=next;contractInfo=info;}
 /* open-interest history: a snapshot of every coin's OI every 5 min (kept 48 h, saved to oi-hist.json at 15 min resolution), so "OI change in 1 h / 4 h"
    can be shown and the Pump Lab can test it going forward. oi1h / oi4h = % change, null until there is enough history. */
 const OI_STEP=5*60000,OI_KEEP=48*3600000,OI_FILE=DATA_DIR+"/oi-hist.json",oiHist=new Map();let oiLast=0,oiSaved=0;
@@ -358,13 +361,16 @@ wss.on("connection",ws=>{ws.send(JSON.stringify({type:"hello",data:{status:state
 
 /* ---- boot ----------------------------------------------------------------------------------- */
 const every=(ms,fn)=>setInterval(()=>fn().catch(logErr),ms);
+/* stocks / ETFs / indices / commodities that MEXC lists as futures: drop them from every stored list (MEXC's own metadata decides) */
+const isTradfi=sym=>{const s=String(sym||"").toUpperCase(),k=s.includes("_")?s:/USDT$/.test(s)?s.replace(/USDT$/,"_USDT"):s+"_USDT";const i=contractInfo.get(k);return !!(i&&i.tradfi)||nonCrypto(s.replace(/_?USDT$/,""));};
+function purgeTradfi(){if(!contractInfo.size)return;let n=0;for(const m of[alerts,radar,setups,pumplab,hunt,gainers,nextra]){try{if(m&&typeof m.purge==="function")n+=Number(m.purge(isTradfi))||0;}catch(e){logErr(e);}}if(n)console.log("Removed "+n+" stock/ETF/commodity entries from stored lists");}
 server.listen(PORT,"0.0.0.0",async()=>{
   console.log("NORDVEX RSI Screener listening on "+PORT);
   for(;;){try{state.status="LOADING UNIVERSE";await refreshUniverse();break;}catch(e){state.status="DEGRADED";logErr(e);console.error("Universe load failed, retrying in 20s:",e.message);await sleep(20000);}}
   console.log("Universe ready:",state.coins.size,"coins /",state.universe.length,"listed USDT pairs");
   state.status="LOADING RSI HISTORY 0%";
-  refreshContracts().then(refreshOI).catch(logErr);mcap.start();
-  every(20000,refreshOI);every(3600000,refreshContracts);
+  refreshContracts().then(()=>{purgeTradfi();return refreshOI();}).catch(logErr);mcap.start();
+  every(20000,refreshOI);every(3600000,async()=>{await refreshContracts();purgeTradfi();});setTimeout(purgeTradfi,15000).unref();
   setInterval(()=>{if(curSrc&&curSrc!==SRC()){try{resetForSource();}catch(e){logErr(e);}refreshUniverse().then(()=>refreshOI()).catch(logErr);}},2000).unref();
   every(15000,refreshTickers);every(Math.max(3000,Number(process.env.UNIVERSE_REFRESH_MS||120000)),refreshUniverse);
   setInterval(()=>{computeProgress();updateStatus();if(state.progress.loaded<state.progress.total)broadcast("progress",{...state.progress,done:state.progress.loaded,status:state.status});},3000);

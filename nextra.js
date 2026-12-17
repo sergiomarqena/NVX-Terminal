@@ -301,5 +301,5 @@ export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autost
   app.delete("/api/nextra/learn",alerts.auth,(_q,res)=>{cdb={done:[],tune:null,lastApply:0,total:0};cands.clear();newSince=0;cdirty=true;cflush();res.json(view());});
   let tuneTimer=null;
   if(autostart){loop();tuneTimer=setInterval(()=>{if(db.settings.enabled&&cdb.done.length>=100&&Date.now()-lastTune>25*MIN&&newSince>=20)tune(false);},5*MIN);tuneTimer.unref&&tuneTimer.unref();}
-  return{ingest,view,loop,flush,db:()=>db,cdb:()=>cdb,stat,bufs:()=>bufs,cands:()=>cands,tune,applySet};
+  return{purge:ex=>{const n0=db.closed.length;db.closed=db.closed.filter(c=>!ex(c.sym));db.open=db.open.filter(c=>!ex(c.sym));for(const k of [...bufs.keys()])if(ex(k))bufs.delete(k);cdb.done=cdb.done.filter(c=>!ex(c.sym));if(db.closed.length!==n0)save();return n0-db.closed.length;},ingest,view,loop,flush,db:()=>db,cdb:()=>cdb,stat,bufs:()=>bufs,cands:()=>cands,tune,applySet};
 }

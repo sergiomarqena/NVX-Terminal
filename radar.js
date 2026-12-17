@@ -157,5 +157,5 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{}}){
   app.post("/api/radar/settings/reset",alerts.auth,(_q,res)=>{db.settings={...DEF};save();res.json({ok:true,settings:db.settings});});
   app.delete("/api/radar/log",alerts.auth,(_q,res)=>{db.events=[];view={items:[],at:Date.now()};save();res.json({ok:true});});
 
-  return{evaluate,explain,flush:()=>flushHist(true),settings:S,isBig,skipped:c=>skipped(c,db.settings),measureOf:c=>measure(c,hist.get(c.symbol),Date.now()),symbols:()=>view.items.slice(0,20).map(e=>e.symbol)};
+  return{purge:ex=>{const n0=db.events.length;db.events=db.events.filter(e=>!ex(e.symbol));for(const k of [...hist.keys()])if(ex(k))hist.delete(k);if(db.events.length!==n0)save();return n0-db.events.length;},evaluate,explain,flush:()=>flushHist(true),settings:S,isBig,skipped:c=>skipped(c,db.settings),measureOf:c=>measure(c,hist.get(c.symbol),Date.now()),symbols:()=>view.items.slice(0,20).map(e=>e.symbol)};
 }

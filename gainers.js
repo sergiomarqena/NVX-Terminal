@@ -39,5 +39,5 @@ export function createGainers({app,coins,alerts,logErr}){
     return{now,days,resetNote:"The day resets at 9 PM Pakistan time (00:00 UTC+8), like MEXC's gainers list"};
   }
   app.get("/api/gainers",(_q,res)=>res.json(view()));
-  return{sample,view,flush:()=>save(true)};
+  return{purge:ex=>{let n=0;for(const d of Object.values(db.days))for(const k of Object.keys(d.coins||{}))if(ex(k)){delete d.coins[k];n++;}if(n)save(true);return n;},sample,view,flush:()=>save(true)};
 }
