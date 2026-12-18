@@ -6,7 +6,7 @@ const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"]/g,c=>({
 const note=m=>{if(window.NvxSound)NvxSound.toast("<b>"+esc(m)+"</b>",null,6000);};
 const pct=(v,d=2)=>v==null||!Number.isFinite(v)?"—":(v>=0?"+":"")+v.toFixed(d)+"%";
 const price=p=>p>=100?p.toFixed(2):p>=1?p.toFixed(4):p>=.01?p.toFixed(5):Number(p).toPrecision(4);
-const dur=s=>{s=Math.max(0,Math.round(s));return s>=60?Math.floor(s/60)+"m "+String(s%60).padStart(2,"0")+"s":s+"s";};
+const dur=s=>{s=Math.max(0,Math.round(s));if(s>=3600)return Math.floor(s/3600)+"h "+String(Math.floor(s%3600/60)).padStart(2,"0")+"m";return s>=60?Math.floor(s/60)+"m "+String(s%60).padStart(2,"0")+"s":s+"s";};
 let S=null,off=0,poll=null,frame=null,vis=false,snd=true,cur={mode:"wait"},first=true,busy=false,shownRes=null,disp=0;
 try{snd=localStorage.getItem("nvx-nx-snd")!=="0";}catch{}
 
@@ -17,14 +17,14 @@ const snd_={long:()=>tone([[520,.14,.1,"triangle"],[780,.2,.12,"triangle"]]),sho
 
 /* ---- DOM ---- */
 root.innerHTML='<canvas class="nx-fx" id="nx-fx"></canvas><i class="nx-c a"></i><i class="nx-c b"></i><i class="nx-c c"></i><i class="nx-c d"></i><div class="nx-gold"></div><div class="nx-flash"></div>'+
-'<div class="nx-hud"><span><span class="nx-led"></span><b>NEXTRA</b> // fast long·short terminal · MEXC futures · <span id="nx-st">connecting…</span></span><span class="nx-btns"><button id="nx-pw" title="Switch NEXTRA on / off">⏻ Off</button><button id="nx-hb" title="Past signals and results">History</button><button id="nx-sb">Settings</button><button id="nx-sn" title="Sound">🔊</button></span></div>'+
+'<div class="nx-hud"><span><span class="nx-led"></span><b>NEXTRA</b> // <span id="nx-md">order-block terminal</span> · MEXC futures · <span id="nx-st">connecting…</span></span><span class="nx-btns"><button id="nx-pw" title="Switch NEXTRA on / off">⏻ Off</button><button id="nx-hb" title="Past signals and results">History</button><button id="nx-sb">Settings</button><button id="nx-sn" title="Sound">🔊</button></span></div>'+
 '<div class="nx-stage" id="nx-stage" hidden><i class="nx-ring"></i><i class="nx-ring r2"></i><i class="nx-ring r3"></i><div class="nx-side" id="nx-side">BUY</div><div class="nx-coin" id="nx-coin">—</div><div class="nx-sub" id="nx-sub"></div>'+
 '<svg class="nx-ecg" viewBox="0 0 300 60" preserveAspectRatio="none"><path pathLength="100" d="M0 30H70L82 30L92 8L104 52L114 30H168L178 30L188 22L198 30H300"/><path class="hot" pathLength="100" d="M0 30H70L82 30L92 8L104 52L114 30H168L178 30L188 22L198 30H300"/></svg><div class="nx-pnl" id="nx-pnl">+0.00%</div>'+
 '<div class="nx-met"><span>Entry<b id="nx-en">—</b></span><span>Now<b id="nx-no">—</b></span><span>Time<b id="nx-ti">—</b></span><span>Best<b id="nx-be">—</b></span></div>'+
 '<div class="nx-gauge"><i id="nx-gp"></i></div><div class="nx-gl"><span id="nx-gs">STOP</span><span id="nx-gt">TARGET</span></div><div class="nx-oth" id="nx-oth"></div></div>'+
-'<div class="nx-wait" id="nx-wait"><div class="nx-rw"><div class="nx-radar"></div></div><h2>WAITING FOR NEW COIN</h2><p id="nx-wp"></p></div>'+
+'<div class="nx-wait" id="nx-wait"><div class="nx-rw"><div class="nx-radar"></div></div><h2>WAITING FOR NEW COIN</h2><p id="nx-wp"></p><div class="nx-wl" id="nx-wl"></div></div>'+
 '<div class="nx-res" id="nx-res" hidden><div class="t1" id="nx-r1"></div><div class="t2" id="nx-r2"></div><div class="t3" id="nx-r3"></div></div>'+
-'<div class="nx-off" id="nx-off" hidden><h2>NEXTRA IS OFF</h2><p>Scans every MEXC USDT perpetual about every 2 seconds and gives a BUY (long) or SELL (short) when a quiet, liquid coin breaks out with a volume jump and the 5m / 15m / 1h candles agree. Nothing is ever ordered on MEXC; every signal is followed on live prices, so the win rate you see is the real measured one, after fees and slippage.</p><button id="nx-on">Switch NEXTRA on</button></div>'+
+'<div class="nx-off" id="nx-off" hidden><h2>NEXTRA IS OFF</h2><p id="nx-offp"></p><button id="nx-on">Switch NEXTRA on</button></div>'+
 '<aside class="nx-pn" id="nx-hist" hidden></aside><aside class="nx-pn" id="nx-set" hidden></aside>';
 
 /* ---- golden sparks ---- */
@@ -38,8 +38,8 @@ function burst(){const r=root.getBoundingClientRect(),dp=Math.min(2,devicePixelR
 const setMode=(m,extra={})=>{cur={mode:m,...extra};root.dataset.mode=m;root.dataset.side=extra.t?(extra.t.side==="LONG"?"long":"short"):"";
   $("nx-stage").hidden=m!=="trade";$("nx-wait").hidden=m!=="wait";$("nx-res").hidden=m!=="result";if(m!=="result")root.dataset.res="";};
 function startTrade(t){setMode("trade",{id:t.id,t});disp=t.net||0;$("nx-side").textContent=t.side==="LONG"?"BUY":"SELL";$("nx-coin").textContent=t.base;
-  $("nx-sub").textContent=t.base+"/USDT PERP"+(t.strength?" · strength "+t.strength:"");$("nx-en").textContent=price(t.entry);
-  $("nx-gs").textContent="STOP −"+t.sl+"%";$("nx-gt").textContent="TARGET +"+t.tp+"%";(t.side==="LONG"?snd_.long:snd_.short)();}
+  $("nx-sub").textContent=t.setup?(/USDT$/.test(t.base)?t.base:t.base+"/USDT")+" · "+t.setup+" · "+String(t.tf||"1h").toUpperCase()+" · R:R "+t.rr:t.base+"/USDT PERP"+(t.strength?" · strength "+t.strength:"");$("nx-en").textContent=price(t.entry);
+  $("nx-gs").textContent="STOP "+(t.stopPx?price(t.stopPx)+" (−"+t.sl+"%)":"−"+t.sl+"%");$("nx-gt").textContent="TARGET "+(t.tpPx?price(t.tpPx)+" (+"+t.tp+"%)":"+"+t.tp+"%");(t.side==="LONG"?snd_.long:snd_.short)();}
 function showResult(c){const win=c.net>0;setMode("result",{id:c.id,until:Date.now()+7200});root.dataset.res=win?"win":"loss";
   $("nx-r1").textContent=win?"PROFIT BOOKED":"TRADE CLOSED";$("nx-r2").textContent=pct(c.net);
   $("nx-r3").textContent=c.base+" "+(c.side==="LONG"?"BUY":"SELL")+" · "+String(c.reason||"").toLowerCase()+" · "+dur(c.dur||0);
@@ -52,8 +52,14 @@ function apply(d){
   root.dataset.live=set.enabled&&st.running?"1":"0";
   $("nx-off").hidden=!!set.enabled;$("nx-pw").textContent=set.enabled?"⏻ On":"⏻ Off";$("nx-pw").classList.toggle("on",!!set.enabled);
   $("nx-st").textContent=!set.enabled?"switched off":st.error?"error: "+st.error:st.note?st.note:(st.watching||0)+" coins · "+(st.since==null?"…":st.since+"s ago")+" · "+(st.signals||0)+" signals";
+  const OBM=d.mode==="ob";$("nx-md").textContent=OBM?"order-block terminal · BTC · ETH · SOL · gold":"fast long·short terminal";
+  $("nx-offp").textContent=OBM?"Reads the 1h charts of the big coins (BTC, ETH, SOL, BNB, XRP, DOGE and gold) and gives a BUY or SELL only when price comes back to a FRESH, RETESTED or MAJOR order block, or sweeps liquidity at one, with the 4h trend not against it. Every signal comes with stop and target, and is followed on live prices (nothing is ordered on MEXC). The backtest on the last ~80 days of real candles and the live results are both shown in History.":"Scans every MEXC USDT perpetual about every 2 seconds and gives a BUY (long) or SELL (short) when a quiet, liquid coin breaks out with a volume jump and the 5m / 15m / 1h candles agree. Nothing is ever ordered on MEXC; every signal is followed on live prices, so the win rate you see is the real measured one, after fees and slippage.";
   const w=d.watch||[];
-  $("nx-wp").textContent=set.enabled?(w.length?"confirming "+w.map(x=>x.base+" "+(x.side==="LONG"?"↑":"↓")+" "+Math.min(x.age,x.dec)+"/"+x.dec+"s").join(" · ")+" — only entries that hold are traded":"scanning "+(st.watching||0)+" perpetuals · "+(d.stats.day.n?d.stats.day.n+" trades in 24 h · "+d.stats.day.win+"% won":"no trades yet")):"";
+  if(OBM){const ob=d.ob||{},ws=ob.watch||[];const f=z=>z?(z.major?"MAJOR ":"")+price(z.lo)+"–"+price(z.hi)+" ("+(z.dist>=0?z.dist.toFixed(1)+"% away":"inside")+(z.tests?" · tested "+z.tests+"×":"")+")":"none near";
+    $("nx-wp").textContent=set.enabled?(ob.err&&!ws.length?"waiting for candles… "+ob.err:"watching "+(ws.length||set.obSyms.length)+" coins on "+String(set.obTf).toUpperCase()+" · entries only at an order block or a sweep"+(d.stats.day.n?" · "+d.stats.day.n+" trades in 24 h":"")):"";
+    $("nx-wl").innerHTML=set.enabled?ws.map(x=>'<div><b>'+esc(x.base)+'</b> '+price(x.price)+'<span class="g">▲ demand '+esc(f(x.demand))+'</span><span class="r">▼ supply '+esc(f(x.supply))+'</span></div>').join(""):"";}
+  else $("nx-wl").innerHTML="";
+  if(!OBM)$("nx-wp").textContent=set.enabled?(w.length?"confirming "+w.map(x=>x.base+" "+(x.side==="LONG"?"↑":"↓")+" "+Math.min(x.age,x.dec)+"/"+x.dec+"s").join(" · ")+" — only entries that hold are traded":"scanning "+(st.watching||0)+" perpetuals · "+(d.stats.day.n?d.stats.day.n+" trades in 24 h · "+d.stats.day.win+"% won":"no trades yet")):"";
   const open=d.open;
   if(cur.mode==="trade"){const t=open.find(x=>x.id===cur.id);if(t)cur.t=t;else{const c=d.lastClosed&&d.lastClosed.id===cur.id?d.lastClosed:{...cur.t,net:cur.t.net,reason:"closed",dur:(Date.now()+off-cur.t.t0)/1000};shownRes=c.id;showResult(c);}}
   if(cur.mode==="wait"){
@@ -71,7 +77,7 @@ function tick(){
   const t=cur.t;
   if(cur.mode==="trade"&&t){
     const now=Date.now()+off,tgt=t.net;disp+=(tgt-disp)*.12;const el=$("nx-pnl");el.textContent=pct(disp);el.classList.toggle("neg",disp<0);el.classList.toggle("pos",disp>=0);
-    $("nx-no").textContent=price(t.now);$("nx-ti").textContent=dur(((now-t.t0)/1000))+(t.maxHold?" / "+Math.round(t.maxHold/60)+"m":"");$("nx-be").textContent=pct(t.mfe);
+    $("nx-no").textContent=price(t.now);$("nx-ti").textContent=dur(((now-t.t0)/1000))+(t.maxHold?" / "+(t.maxHold>=7200?Math.round(t.maxHold/3600)+"h":Math.round(t.maxHold/60)+"m"):"");$("nx-be").textContent=pct(t.mfe);if(t.be)$("nx-gs").textContent="STOP = ENTRY (break-even)";
     const lo=-t.sl,hi=t.tp,x=Math.max(0,Math.min(1,(t.gross-lo)/(hi-lo)));$("nx-gp").style.left=(x*100)+"%";
   }
   if(cur.mode==="result"&&Date.now()>cur.until&&S){S.open.length?startTrade(S.open[0]):setWait();}
@@ -92,10 +98,23 @@ function learnBox(L){
   if(L.recent&&L.recent.length)h+='<p class="note">Latest spikes NOT traded: '+L.recent.map(x=>esc(x.base)+' '+(x.side==="LONG"?"↑":"↓")+' '+pct(x.r60)+' — '+esc(x.why||"")).join(' · ')+'</p>';
   return h+'<p><button class="go" id="nx-lrn">'+(L.tuning?'Studying…':'Learn now')+'</button> '+(T&&T.best?'<button class="go" id="nx-app">Apply best setting</button>':'')+'</p>';
 }
+const kinds=["FRESH","RETESTED","SWEEP+OB","SWEEP","MAJOR","HAS SWEEP","LONG","SHORT"];
+function btBox(ob){
+  const b=ob&&ob.bt;if(!b)return'<h3>Backtest</h3><p class="note">'+(ob&&ob.btRunning?'Running on the last ~80 days of candles…':'Not run yet. It runs by itself a minute after start and every 6 h.')+'</p>';
+  const row=(k,a)=>a&&a.n?'<tr><td><b>'+esc(k)+'</b></td><td>'+a.n+'</td><td>'+a.win+'%</td><td class="'+(a.avgR>0?"p":"n")+'">'+(a.avgR>0?"+":"")+a.avgR+'R</td><td class="'+(a.sumR>0?"p":"n")+'">'+(a.sumR>0?"+":"")+a.sumR+'R</td></tr>':"";
+  return'<h3>Backtest · what these rules would have done</h3><p class="note">Same rules replayed on each coin\'s last ~'+Math.max(...b.per.map(x=>x.days||0),0)+' days of '+String(b.tf).toUpperCase()+' candles (after '+b.cost+'% costs; stop checked before target inside a candle, the cautious way). '+(b.all.n?b.all.n+' trades · <b>'+b.all.win+'% won</b> · average '+(b.all.avgR>0?"+":"")+b.all.avgR+'R per trade · total '+(b.all.sumR>0?"+":"")+b.all.sumR+'R · worst losing streak '+b.maxDD+'R.':'No trades in this window.')+' Last 30 days: '+(b.last30&&b.last30.n?b.last30.n+' trades · '+b.last30.win+'% won · '+(b.last30.sumR>0?"+":"")+b.last30.sumR+'R':'—')+'. Past candles are not a promise: judge it by the live results below too.</p>'+
+   '<div class="tw"><table><thead><tr><th>Type</th><th>Trades</th><th>Won</th><th>Avg</th><th>Total</th></tr></thead><tbody>'+row("All",b.all)+kinds.map(k=>row(k,b.by[k])).join("")+b.per.map(x=>x.err?'<tr><td>'+esc(x.base)+'</td><td colspan="4">'+esc(x.err)+'</td></tr>':row(x.base,x)).join("")+'</tbody></table></div>';
+}
 async function openHistory(){
   closePanels();const p=$("nx-hist");p.hidden=false;p.innerHTML='<button class="nx-x" data-x>Close</button><h3>History</h3><p class="note">Loading…</p>';
   try{const d=await(await fetch("/api/nextra/history?limit=120",{cache:"no-store"})).json(),s=d.stats;
     const card=(t,a)=>'<div><span>'+t+'</span><b>'+(a.n?a.win+'% won':'—')+'</b><span>'+a.n+' signals · avg '+(a.avg==null?'—':pct(a.avg))+' · total '+pct(a.sum,1)+'</span></div>';
+    if(d.mode==="ob"){const L=S&&S.ob&&S.ob.live;
+      p.innerHTML='<button class="nx-x" data-x>Close</button><h3>History · live results</h3><div class="nx-st">'+card("Last 24 h",s.day)+card("All time",s.all)+card("BUY (long)",s.long)+card("SELL (short)",s.short)+'</div>'+
+        '<p class="note">Live trades are followed on real prices (no order is ever placed) and shown after costs. '+(L&&L.n?'Total '+(L.sumR>0?"+":"")+L.sumR+'R · average '+(L.avgR>0?"+":"")+L.avgR+'R per trade. ':'')+(s.all.n<30?'Only '+s.all.n+' closed so far: too few to judge, use the backtest below meanwhile.':'')+'</p>'+
+        '<p><button class="go" id="nx-bt">'+(S&&S.ob&&S.ob.btRunning?'Running…':'Run backtest now')+'</button></p>'+btBox(S&&S.ob)+
+        (d.closed.length?'<h3>Closed trades</h3><div class="tw"><table><thead><tr><th>Time</th><th>Coin</th><th></th><th>Setup</th><th>In</th><th>Out</th><th>Net</th><th>R</th><th>Why</th><th>Held</th></tr></thead><tbody>'+d.closed.map(c=>'<tr><td>'+tm(c.t1)+'</td><td><b>'+esc(c.base)+'</b></td><td class="'+(c.side==="LONG"?"lg":"sh")+'">'+(c.side==="LONG"?"BUY":"SELL")+'</td><td>'+esc(c.setup||"")+'</td><td>'+price(c.entry)+'</td><td>'+price(c.exit)+'</td><td class="'+(c.net>0?"p":"n")+'">'+pct(c.net)+'</td><td>'+(c.r==null?"":(c.r>0?"+":"")+c.r)+'</td><td>'+esc(String(c.reason).toLowerCase())+'</td><td>'+dur(c.dur)+'</td></tr>').join("")+'</tbody></table></div>':'<p class="note">No closed trades yet.</p>');
+      return;}
     p.innerHTML='<button class="nx-x" data-x>Close</button><h3>History · signal results</h3><div class="nx-st">'+card("Last 24 h",s.day)+card("All time",s.all)+card("BUY (long)",s.long)+card("SELL (short)",s.short)+'</div>'+
       '<p class="note">Net = after fees and slippage (set in Settings). Results are followed automatically on live prices (no order is ever placed): they show what the signals really did, not a promise of what comes next. Judge it after 50+ signals.</p>'+
       learnBox(S&&S.learn)+(d.insights.length?'<h3>What the data says so far</h3>'+d.insights.map(i=>'<p class="note">• '+esc(i.label)+' ≥ <b>'+i.th+'</b>: '+i.hi.win+'% won (avg '+pct(i.hi.avg)+', '+i.hi.n+' trades) vs '+i.lo.win+'% below (avg '+pct(i.lo.avg)+', '+i.lo.n+')</p>').join(""):"")+
@@ -106,9 +125,19 @@ const FORM=[["Switch"],["enabled","NEXTRA is ON","","b"],["telegram","Telegram: 
 ["What counts as a signal"],["long","BUY (long) signals","","b"],["short","SELL (short) signals","","b"],["majors","Include BTC and ETH","","b"],["minVol","Min 24h turnover ($)","skips thin coins","n"],["minMove","Min move in the last 60 s (%)","","n"],["majorScale","…for BTC / ETH use this share of it","0.4 = 40 %","n"],["minZ","Move vs the coin's normal wiggle (z)","higher = fewer, stronger","n"],["minVolx","Volume jump (× its normal)","","n"],["maxPre","Max run-up in the minutes before (%)","lower = earlier only","n"],["minCont","Confirmation: still moved at least (%) after 16 s","0 = must not have reversed","n"],["maxCoil","Quiet before: max range in the 10 min before (%)","lower = only breakouts from a coil","n"],["minMtf","5m / 15m / 1h candles pointing the same way (of 3)","0 = ignore","n"],["minTier","BUY only if it is an Early Pump Setup of at least","0 none · 1 B · 2 A · 3 S+","n"],["maxPull","Confirmation: max pullback share of the spike","0.35 = gave back at most 35 %","n"],
 ["How a signal is followed"],["tp","Take profit (%)","10 = let it run","n"],["sl","Stop (%)","","n"],["fadeArm","Trailing exit starts after +(%)","","n"],["fadeFrac","Close if it gives back this share of its best","0.45 = 45 %","n"],["stallSec","No follow-through after (s)","closes if it has not moved +0.3 %","n"],["maxHoldMin","Max hold (min)","","n"],["cost","Fees + slippage, round trip (%)","","n"],
 ["Limits"],["cooldownMin","Same coin again after (min)","","n"],["maxOpen","Max open signals","","n"],["maxPerMin","Max new signals per minute","","n"],["pollMs","Check every (ms)","1000 - 10000","n"]];
+const FORM_OB=[["Switch"],["enabled","NEXTRA is ON","","b"],["mode","Mode","order blocks (big coins) or fast scalp (all coins)","m"],["telegram","Telegram: new signal","","b"],["tgClose","Telegram: when a trade closes","","b"],
+["Coins and chart"],["obSyms","Coins (comma separated)","BTC, ETH, SOL … and XAUUSDT for gold. Big coins only","t"],["obTf","Chart timeframe","1h works best; 4h = fewer, slower trades","tf"],["long","BUY (long) signals","","b"],["short","SELL (short) signals","","b"],
+["Order-block types"],["obFresh","FRESH order block (first return to the zone)","","b"],["obRetest","RETESTED order block (zone that already held once or twice)","","b"],["obSweep","LIQUIDITY SWEEP (stop-hunt wick that closes back, at a zone or a swing level)","","b"],["obMajorOnly","Only MAJOR order blocks","big impulse, a 4h zone on top, or the extreme of the last 100 candles","b"],["obTrend","Trade with the 4h trend (against it only at a MAJOR block)","","b"],
+["Trade plan"],["obMinRR","Min reward : risk","signals below this are skipped","n"],["obMaxRR","Max reward : risk (target cap)","","n"],["obHold","Max hold (candles)","48 candles on 1h = 2 days","n"],["obCooldownH","Same coin again after (hours)","","n"],["obMaxOpen","Max open trades","","n"],["cost","Fees + slippage, round trip (%)","","n"],["maxPerHour","Max Telegram signals per hour","0 = no limit","n"]];
 function openSettings(){
+  const OBM=S&&S.mode==="ob",FM=OBM?FORM_OB:FORM.concat([["Mode"],["mode","Mode","switch back to order blocks","m"]]);
   closePanels();const p=$("nx-set"),s=S&&S.settings||{};p.hidden=false;
-  p.innerHTML='<button class="nx-x" data-x>Close</button><h3>NEXTRA settings</h3><div class="nx-fm">'+FORM.map(f=>f.length===1?'<h4>'+f[0]+'</h4>':'<label for="nxs-'+f[0]+'">'+f[1]+(f[2]?'<small>'+f[2]+'</small>':'')+'</label><input id="nxs-'+f[0]+'" '+(f[3]==="b"?'type="checkbox"'+(s[f[0]]?' checked':''):'type="number" step="any" value="'+(s[f[0]]??'')+'"')+'>').join("")+
+  const inp=f=>{const k=f[0],v=s[k];if(f[3]==="b")return'<input id="nxs-'+k+'" type="checkbox"'+(v?' checked':'')+'>';
+    if(f[3]==="m")return'<select id="nxs-'+k+'"><option value="ob"'+(v==="ob"?' selected':'')+'>Order blocks</option><option value="scalp"'+(v==="scalp"?' selected':'')+'>Fast scalp</option></select>';
+    if(f[3]==="tf")return'<select id="nxs-'+k+'">'+["15m","1h","4h"].map(x=>'<option'+(v===x?' selected':'')+'>'+x+'</option>').join("")+'</select>';
+    if(f[3]==="t")return'<input id="nxs-'+k+'" type="text" value="'+esc(Array.isArray(v)?v.join(", "):v||"")+'">';
+    return'<input id="nxs-'+k+'" type="number" step="any" value="'+(v??'')+'">';};
+  p.innerHTML='<button class="nx-x" data-x>Close</button><h3>NEXTRA settings</h3><div class="nx-fm">'+FM.map(f=>f.length===1?'<h4>'+f[0]+'</h4>':'<label for="nxs-'+f[0]+'">'+f[1]+(f[2]?'<small>'+f[2]+'</small>':'')+'</label>'+inp(f)).join("")+
     '</div><button class="go" id="nx-save">Save</button><span class="nx-msg" id="nx-sm"></span><p class="note">Changing settings needs your alert PIN. Nothing here ever places a real order.</p>';
 }
 async function save(body){
@@ -122,9 +151,10 @@ root.addEventListener("click",async e=>{
   if(t.closest("#nx-hb")){openHistory();return;}
   if(t.closest("#nx-lrn")){if(!window.NvxCall){note("Open the Golden tab once, then try again.");return;}t.closest("#nx-lrn").textContent="Studying…";const d=await window.NvxCall("POST","/api/nextra/tune");if(d)apply(d);openHistory();return;}
   if(t.closest("#nx-app")){const d=window.NvxCall?await window.NvxCall("POST","/api/nextra/tune/apply"):null;if(d){apply(d);note("Learned setting applied.");}openHistory();return;}
+  if(t.closest("#nx-bt")){if(!window.NvxCall){note("Open the Golden tab once, then try again.");return;}t.closest("#nx-bt").textContent="Running…";const d=await window.NvxCall("POST","/api/nextra/ob/backtest");if(d)apply(d);openHistory();return;}
   if(t.closest("#nx-sb")){openSettings();return;}
   if(t.closest("#nx-sn")){snd=!snd;try{localStorage.setItem("nvx-nx-snd",snd?"1":"0");}catch{}$("nx-sn").textContent=snd?"🔊":"🔇";if(snd)snd_.long();return;}
-  if(t.closest("#nx-save")){const b={};for(const f of FORM){if(f.length===1)continue;const el=$("nxs-"+f[0]);if(!el)continue;b[f[0]]=f[3]==="b"?el.checked:Number(el.value);}
+  if(t.closest("#nx-save")){const b={};for(const f of(S&&S.mode==="ob"?FORM_OB:FORM.concat([["Mode"],["mode","","","m"]]))){if(f.length===1)continue;const el=$("nxs-"+f[0]);if(!el)continue;b[f[0]]=f[3]==="b"?el.checked:(f[3]==="m"||f[3]==="tf"||f[3]==="t")?el.value:Number(el.value);}
     const d=await save(b);if(d){const m=$("nx-sm");if(m){m.textContent="Saved ✓";setTimeout(()=>{m.textContent="";},2500);}}return;}
   const o=t.closest(".nx-oth button");if(o&&S){const x=S.open.find(y=>y.id===o.dataset.id);if(x)startTrade(x);return;}
   if(t.closest("#nx-stage")){openHistory();}

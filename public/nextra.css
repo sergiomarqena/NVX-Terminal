@@ -70,3 +70,8 @@ body.tab-nextra .subbar,body.tab-nextra #scr-main{display:none}
 @media(max-width:700px){.nx-hud{padding:12px 12px 0}.nx-btns button{padding:6px 8px;font-size:10px}.nx-c{display:none}.nx-met{gap:12px}}
 @media(prefers-reduced-motion:reduce){.nx:before,.nx-ring,.nx-pnl,.nx-side,.nx-ecg path,.nx-radar{animation:none!important}}
 html[data-theme="light"] .tab.tab-nx,html[data-theme="light"] .tab.tab-nx.on{color:#0a8a55;text-shadow:none}
+
+.nx-wl{display:flex;flex-direction:column;gap:6px;max-width:min(680px,94%);font-size:11px;letter-spacing:.04em;color:rgba(234,246,255,.8);text-transform:none}.nx-wl div{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;justify-content:center;border:1px solid rgba(38,217,255,.18);border-radius:8px;padding:6px 10px;background:rgba(6,20,29,.5)}.nx-wl b{color:#fff;letter-spacing:.12em}.nx-wl .g{color:#19ff9c}.nx-wl .r{color:#ff8da6}
+.nx-fm select,.nx-fm input[type=text]{width:100%;background:#06141d;color:var(--w);border:1px solid rgba(38,217,255,.35);border-radius:6px;padding:6px;font:inherit}
+.nx-pn td:nth-child(2),.nx-pn th:nth-child(2){position:static;box-shadow:none;background:transparent}
+.nx-fm{grid-template-columns:1fr minmax(92px,150px)}

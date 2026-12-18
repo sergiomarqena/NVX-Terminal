@@ -176,7 +176,7 @@ async function futRows(){
   const rows=await futGet("/api/v1/contract/ticker"),arr=Array.isArray(rows)?rows:rows?[rows]:[],out=[],ex=[];
   /* a brand-new listing is missing from the contract list: reload it (at most once a minute) so new coins show up within one universe refresh instead of up to an hour later */
   if(arr.some(r=>r.symbol&&!contractInfo.has(r.symbol))&&Date.now()-lastContractsTry>60000){lastContractsTry=Date.now();try{await refreshContracts();}catch(e){logErr(e);}}
-  for(const r of arr){const sym=String(r.symbol||""),info=contractInfo.get(sym);if(!info)continue;if(info.tradfi||nonCrypto(info.base)){ex.push(info.base);continue;}const price=num(r.lastPrice);if(!(price>0))continue;
+  for(const r of arr){const sym=String(r.symbol||""),info=contractInfo.get(sym);if(!info)continue;{const lp=num(r.lastPrice);if(lp>0)obRaw.set(sym,lp);}if(info.tradfi||nonCrypto(info.base)){ex.push(info.base);continue;}const price=num(r.lastPrice);if(!(price>0))continue;
     const m=info.base.match(MULT),mult=m?(m[1]==="1M"?1e6:Number(m[1])):1;
     out.push({symbol:sym.replace("_",""),base:info.base,mbase:m?info.base.slice(m[1].length):info.base,mult,fsym:sym,price,change24h:num(r.riseFallRate)*100,
       quoteVolume:num(r.amount24)||num(r.volume24)*info.size*price,high24h:num(r.high24Price),low24h:num(r.lower24Price),funding:r.fundingRate==null?null:num(r.fundingRate)*100,hasFutures:true});}
@@ -354,7 +354,14 @@ const hunt=createHunt({app,coins:()=>state.coins,alerts,fetchRows,logErr,setting
 const nxCtx=sym=>{const c=state.coins.get(sym);if(!c||!c.frames)return null;let up=0,dn=0;
   for(const[tf,b]of[["5m",3],["15m",3],["1h",2]]){const f=c.frames[tf];if(!f||!f.closes||f.closes.length<b+2)continue;const cl=f.closes,a=cl[cl.length-1],z=cl[cl.length-1-b];if(a>z)up++;else if(a<z)dn++;}
   return{up,dn,tier:setups.tierOf(sym)};};
-const nextra=createNextra({app,ticks:async()=>curSrc==="futures"?await futRows():[],alerts,ctx:nxCtx,logErr});
+/* NEXTRA order-block feed: majors and gold (tokenised gold is a tradfi-tagged contract, so it is kept out of the screener lists but is read here) */
+const obRaw=new Map();
+const OB_ALIAS={XAUUSDT:["XAUT","XAU","GOLD"],XAUUSD:["XAUT","XAU","GOLD"],XAUT:["XAUT","XAU","GOLD"],XAU:["XAUT","XAU","GOLD"],GOLD:["XAUT","XAU","GOLD"]};
+function obContract(base){const b=String(base||"").toUpperCase().replace(/_?USDT$/,"")||"";for(const x of OB_ALIAS[b]||OB_ALIAS[String(base).toUpperCase()]||[b]){const k=x+"_USDT";if(contractInfo.has(k))return k;}return null;}
+const obFeed={contract:obContract,
+  candles:async(base,tf,limit)=>{const k=obContract(base);if(!k)throw new Error("no MEXC futures contract found for "+base);return await fkline(k,tf,limit);},
+  price:base=>{const k=obContract(base);return k?obRaw.get(k)||0:0;}};
+const nextra=createNextra({app,ticks:async()=>curSrc==="futures"?await futRows():[],alerts,ctx:nxCtx,logErr,feed:obFeed});
 const pumplab=createPumpLab({app,coins:()=>state.coins,get,rows:fetchRows,trades:recentTrades,klines,alerts,watch:()=>[...alerts.golden().map(g=>g.symbol),...radar.symbols()],ready:()=>state.progress.percent>=100,logErr,isBig:c=>radar.isBig(c)});
 /* one shutdown path: save what is only kept in memory (radar sampling history, OI history), then exit */
 for(const sig of["SIGTERM","SIGINT"])process.once(sig,()=>{try{radar.flush();}catch{}try{setups.flush();}catch{}try{pumplab.flush();}catch{}try{gainers.flush();}catch{}try{hunt.flush();}catch{}try{nextra.flush();}catch{}try{saveOI();}catch{}process.exit(0);});

@@ -10,15 +10,19 @@
    OLDER 65 % and reports it on the NEWER 35 % it never saw ("proven" only if that unseen part is clearly profitable and better than the current settings).
    Off by default. Settings are changed with the PIN. A decision aid, not financial advice. */
 import fs from "node:fs";
+import {context,setupsAt,simulate,summarise,OB_DEF,tfMs,HTF} from "./ob.js";
 const MIN=60000,HOUR=3600000,DEC=16,TRACK=2700,VER=3;
 const DEF={v:VER,enabled:false,telegram:true,tgClose:true,auto:true,maxPerHour:20,pollMs:2000,long:true,short:true,majors:true,majorScale:.4,
   minVol:1e6,minMove:.8,minZ:4,minVolx:2.5,maxPre:1.2,minCont:.1,maxPull:.3,maxCoil:2,minMtf:2,minTier:1,
-  tp:10,sl:1.2,fadeArm:1.5,fadeFrac:.35,stallSec:480,maxHoldMin:45,cooldownMin:30,maxOpen:3,maxPerMin:2,cost:.1};
+  tp:10,sl:1.2,fadeArm:1.5,fadeFrac:.35,stallSec:480,maxHoldMin:45,cooldownMin:30,maxOpen:3,maxPerMin:2,cost:.1,
+  mode:"ob",obSyms:["BTC","ETH","SOL","BNB","XRP","DOGE","XAUT"],obTf:"1h",obFresh:true,obRetest:true,obSweep:true,obMajorOnly:false,obTrend:true,obMinRR:1.5,obMaxRR:4,obHold:48,obCooldownH:3,obMaxOpen:4};
 const RANGE={pollMs:[1000,10000],minVol:[0,1e10],minMove:[.1,20],minZ:[1,30],minVolx:[1,50],maxPre:[0,20],minCont:[-3,5],maxPull:[0,5],maxCoil:[.2,20],minMtf:[0,3],minTier:[0,3],majorScale:[.1,1],tp:[.1,50],sl:[.1,20],fadeArm:[.05,20],fadeFrac:[.05,1],
-  stallSec:[60,3600],maxHoldMin:[1,240],cooldownMin:[1,240],maxOpen:[1,10],maxPerMin:[1,20],maxPerHour:[0,500],cost:[0,1]};
-const BOOL=["enabled","telegram","tgClose","auto","long","short","majors"];
+  stallSec:[60,3600],maxHoldMin:[1,240],cooldownMin:[1,240],maxOpen:[1,10],maxPerMin:[1,20],maxPerHour:[0,500],cost:[0,1],obMinRR:[1,5],obMaxRR:[1.5,10],obHold:[4,200],obCooldownH:[0,48],obMaxOpen:[1,10]};
+const BOOL=["enabled","telegram","tgClose","auto","long","short","majors","obFresh","obRetest","obSweep","obMajorOnly","obTrend"];
 const KEEP=["enabled","telegram","tgClose","long","short","majors","maxPerHour","pollMs"];
+const OB_TF=["15m","1h","4h"];
 const MAJORS=new Set(["BTC","ETH"]);
+const LBL=b=>/^(XAU|XAUT|GOLD)$/.test(b)?"XAUUSDT":b;
 const r2=v=>Number.isFinite(v)?Math.round(v*100)/100:null;
 const r3=v=>Number.isFinite(v)?Math.round(v*1000)/1000:null;
 const clamp=(v,lo,hi,d)=>{v=Number(v);return Number.isFinite(v)?Math.min(hi,Math.max(lo,v)):d;};
@@ -27,6 +31,10 @@ export function cleanSettings(b,old=DEF){
   const o={...old,v:VER};b=b||{};
   for(const k of BOOL)if(b[k]!==undefined)o[k]=!!b[k];
   for(const[k,[lo,hi]]of Object.entries(RANGE))if(b[k]!==undefined)o[k]=clamp(b[k],lo,hi,o[k]);
+  if(b.mode==="ob"||b.mode==="scalp")o.mode=b.mode;
+  if(OB_TF.includes(b.obTf))o.obTf=b.obTf;
+  if(b.obSyms!==undefined){const a=(Array.isArray(b.obSyms)?b.obSyms:String(b.obSyms).split(/[\s,;]+/)).map(x=>String(x).toUpperCase().replace(/[^A-Z0-9]/g,"").replace(/USDT$/,"")||"").filter(Boolean);if(a.length)o.obSyms=[...new Set(a)].slice(0,12);}
+  if(!Array.isArray(o.obSyms)||!o.obSyms.length)o.obSyms=DEF.obSyms;
   return o;
 }
 /* settings saved by v1 had other detection / exit numbers: keep only the switches, take the new precise defaults */
@@ -106,17 +114,17 @@ const FM=[.5,.8,1.2],FZ=[3,4.5,6],FV=[1.8,2.5,4],FQ=[1e6,3e6],FP=[.25,.4],FC=[0,
 const EXITS=[[.8,1.0,.35,6,30,240],[1.2,1.5,.35,10,45,480],[1.5,2,.4,10,45,600],[1,1.2,.3,5,20,300],[.7,.8,.4,2.5,12,180]].map(([sl,arm,frac,tp,h,st])=>({tp,sl,fadeArm:arm,fadeFrac:frac,stallSec:st,maxHoldMin:h}));
 const EXKEYS=["tp","sl","fadeArm","fadeFrac","stallSec","maxHoldMin"],FKEYS=["minMove","minZ","minVolx","minVol","minCont","maxPull","maxCoil","minMtf","minTier"];
 
-export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autostart=true}){
+export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autostart=true,feed=null}){
   const DIR=process.env.DATA_DIR||"./data",FILE=DIR+"/nextra.json",CFILE=DIR+"/nextra-cands.json";
-  let db={settings:{...DEF},open:[],closed:[]},cdb={done:[],tune:null,lastApply:0,total:0};
-  try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));if(d)db={settings:migrate(d.settings),open:Array.isArray(d.open)?d.open:[],closed:Array.isArray(d.closed)?d.closed:[]};}catch{}
+  let db={settings:{...DEF},open:[],closed:[],ob:{bt:null,seen:[]}},cdb={done:[],tune:null,lastApply:0,total:0};
+  try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));if(d)db={settings:migrate(d.settings),open:Array.isArray(d.open)?d.open:[],closed:Array.isArray(d.closed)?d.closed:[],ob:{bt:d.ob&&d.ob.bt||null,seen:d.ob&&Array.isArray(d.ob.seen)?d.ob.seen.slice(-80):[]}};}catch{}
   try{const d=JSON.parse(fs.readFileSync(CFILE,"utf8"));if(d&&d.v===VER&&Array.isArray(d.done))cdb={done:d.done.slice(-500),tune:d.tune||null,lastApply:d.lastApply||0,total:d.total||d.done.length};}catch{}
   const rej=[],bufs=new Map(),cool=new Map(),cands=new Map(),opens=[],tgSent=[];
   const st={lastPoll:0,coins:0,error:"",polls:0,signals:0,running:false,note:"",lastMs:0,rejected:0};
   let dirty=false,saveT=null,cdirty=false,csaveT=null,tuning=false,newSince=0,lastTune=0;
   const save=()=>{dirty=true;if(saveT)return;saveT=setTimeout(flush,5000);};
   const csave=()=>{cdirty=true;if(csaveT)return;csaveT=setTimeout(cflush,180000);};
-  function flush(){saveT=null;if(dirty){dirty=false;try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(FILE+".tmp",JSON.stringify({settings:db.settings,open:db.open,closed:db.closed.slice(0,1000)}));fs.renameSync(FILE+".tmp",FILE);}catch(e){logErr(e);}}cflush();}
+  function flush(){saveT=null;if(dirty){dirty=false;try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(FILE+".tmp",JSON.stringify({settings:db.settings,open:db.open,closed:db.closed.slice(0,1000),ob:db.ob}));fs.renameSync(FILE+".tmp",FILE);}catch(e){logErr(e);}}cflush();}
   function cflush(){csaveT=null;if(!cdirty)return;cdirty=false;try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(CFILE+".tmp",JSON.stringify({v:VER,...cdb}));fs.renameSync(CFILE+".tmp",CFILE);}catch(e){logErr(e);}}
 
   const tg=async text=>{try{if(alerts&&alerts.sendTelegram)await alerts.sendTelegram(text,"nextra");}catch(e){logErr(e);}};
@@ -183,6 +191,7 @@ export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autost
 
   /* one poll: rows = [{symbol,base,price,quoteVolume}] */
   function ingest(rows,t=Date.now()){
+    if(db.settings.mode==='ob'){st.lastPoll=t;st.coins=rows.length;st.polls++;obManage(t);return;}
     const S=db.settings,cap=Math.ceil(15*MIN/S.pollMs)+80,rowMap=new Map();
     for(const r of rows){
       if(!(r.price>0))continue;rowMap.set(r.symbol,r);
@@ -204,6 +213,106 @@ export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autost
       const f=feats(b),side=detect(f,L,major);
       if(side){cool.set(sym,t);cands.set(sym,{sym,base:b.base,dir:side==="LONG"?1:-1,t0:t,p0:f.p,f0:f,path:[],lastS:t,seen:t,d:null});}
     }
+  }
+
+
+  /* ============ ORDER-BLOCK MODE (default): trades from 1h order blocks, sweeps and 4h structure on the big coins ============ */
+  const ob={ctx:new Map(),scanning:false,lastScan:0,err:"",btRunning:false,cool:new Map(),note:""};
+  const obOpts=S=>({...OB_DEF,tf:S.obTf,fresh:S.obFresh,retest:S.obRetest,sweep:S.obSweep,majorOnly:S.obMajorOnly,trend:S.obTrend,minRR:S.obMinRR,maxRR:S.obMaxRR,holdBars:S.obHold});
+  const obClosedOnly=(c,ms)=>{const now=Date.now();return c.length&&c[c.length-1][0]+ms>now?c.slice(0,-1):c;};
+  async function obLoad(base,S,big=false){
+    const ms=tfMs(S.obTf),h=HTF[S.obTf];
+    const [a,b]=await Promise.all([feed.candles(base,S.obTf,big?2000:600),feed.candles(base,h,big?700:300)]);
+    return{c:obClosedOnly(a,ms),c4:obClosedOnly(b,tfMs(h))};
+  }
+  const pctOf=(a,b)=>Math.abs(a-b)/b*100;
+  function obOpen(base,sg,live,S,t){
+    const dir=sg.dir,entry=live,risk=Math.abs(entry-sg.stop);
+    const rr=Math.abs(sg.tp-entry)/risk;
+    if(!(risk>0)||(dir>0?live<=sg.stop:live>=sg.stop)||rr<S.obMinRR*.9)return null;
+    const tr={raw:base,id:base+"|"+sg.t+"|"+dir,sym:base+"USDT",base:LBL(base),side:dir>0?"LONG":"SHORT",t0:t,entry,tp:r3(pctOf(sg.tp,entry)),sl:r3(pctOf(sg.stop,entry)),stopPx:sg.stop,tpPx:sg.tp,rr:r2(rr),
+      mfe:0,mae:0,gross:0,net:-S.cost,last:live,seen:t,mode:"ob",kind:sg.kind,major:!!sg.major,setup:sg.tags.join(" · "),tf:S.obTf,zone:sg.zone,bias:sg.bias,be:false,strength:null,f:{}};
+    db.open.unshift(tr);db.ob.seen.push(tr.id);if(db.ob.seen.length>80)db.ob.seen.shift();st.signals++;save();
+    if(S.telegram)tg((dir>0?"🟢 NEXTRA BUY (LONG) ":"🔴 NEXTRA SELL (SHORT) ")+LBL(base)+" · "+S.obTf.toUpperCase()+"\n"+tr.setup+(tr.major?"":"")+"\nEntry "+fmtP(entry)+" · Stop "+fmtP(sg.stop)+" (−"+tr.sl+"%) · Target "+fmtP(sg.tp)+" (+"+tr.tp+"%) · R:R "+tr.rr+"\n"+(sg.zone?"Zone "+fmtP(sg.zone.lo)+" – "+fmtP(sg.zone.hi)+" · ":"")+"4h structure: "+(sg.bias>0?"up":sg.bias<0?"down":"sideways")+"\nStop moves to entry after +1R. Not financial advice.");
+    return tr;
+  }
+  function obClose(tr,reason,price,t,S){
+    const i=db.open.indexOf(tr);if(i>=0)db.open.splice(i,1);
+    const dir=tr.side==="LONG"?1:-1,gross=dir*(price/tr.entry-1)*100,net=gross-S.cost;
+    const c={id:tr.id,sym:tr.sym,base:tr.base,side:tr.side,t0:tr.t0,t1:t,entry:tr.entry,exit:price,gross:r3(gross),net:r3(net),mfe:r3(tr.mfe),mae:r3(tr.mae),reason,dur:Math.round((t-tr.t0)/1000),mode:"ob",kind:tr.kind,major:tr.major,setup:tr.setup,tf:tr.tf,rr:tr.rr,r:r2(net/tr.sl),f:{}};
+    db.closed.unshift(c);if(db.closed.length>1000)db.closed.length=1000;ob.cool.set(tr.raw||tr.base,t);save();
+    if(S.telegram&&S.tgClose)tg((net>0?"✅ ":"⚠️ ")+"NEXTRA closed "+tr.base+" "+(dir>0?"BUY":"SELL")+": "+(net>=0?"+":"")+net.toFixed(2)+"% ("+(c.r>=0?"+":"")+c.r+"R, "+reason.toLowerCase()+") after "+(c.dur>=3600?Math.floor(c.dur/3600)+"h ":"")+Math.floor(c.dur%3600/60)+"m");
+    return c;
+  }
+  function obManage(t){
+    const S=db.settings;
+    for(const tr of [...db.open]){
+      if(tr.mode!=="ob")continue;
+      const px=feed.price(tr.raw||tr.base),dir=tr.side==="LONG"?1:-1;
+      if(px>0){tr.last=px;tr.seen=t;}else if(t-tr.seen>10*MIN){obClose(tr,"NO DATA",tr.last,t,S);continue;}
+      tr.gross=dir*(tr.last/tr.entry-1)*100;tr.net=tr.gross-S.cost;tr.mfe=Math.max(tr.mfe,tr.gross);tr.mae=Math.min(tr.mae,tr.gross);
+      if(!tr.be&&tr.gross>=tr.sl){tr.be=true;tr.stopPx=tr.entry;save();}
+      const p=tr.last;
+      if(dir>0?p<=tr.stopPx:p>=tr.stopPx){obClose(tr,tr.be?"BREAKEVEN":"STOP",p,t,S);continue;}
+      if(dir>0?p>=tr.tpPx:p<=tr.tpPx){obClose(tr,"TARGET",p,t,S);continue;}
+      if(t-tr.t0>=S.obHold*tfMs(S.obTf))obClose(tr,"TIME",p,t,S);
+    }
+  }
+  async function obScan(){
+    const S=db.settings;if(!feed||S.mode!=="ob"||!S.enabled||ob.scanning)return;
+    ob.scanning=true;const o=obOpts(S),errs=[];
+    try{
+      for(const base of S.obSyms){
+        try{
+          const{c,c4}=await obLoad(base,S);if(c.length<150){errs.push(base+": only "+c.length+" candles");continue;}
+          const X=context(c,c4,o);ob.ctx.set(base,{X,at:Date.now(),px:feed.price(base)});
+          const i=c.length-1,t=Date.now();
+          if(db.open.some(x=>(x.raw||x.base)===base&&x.mode==="ob")||db.open.filter(x=>x.mode==="ob").length>=S.obMaxOpen)continue;
+          if(t-(ob.cool.get(base)||0)<S.obCooldownH*HOUR)continue;
+          const ss=setupsAt(X,i,o).filter(x=>(x.dir>0?S.long:S.short));
+          if(!ss.length)continue;ss.sort((x,y)=>(y.major-x.major)||(y.rr-x.rr));const sg=ss[0];
+          const id=base+"|"+sg.t+"|"+sg.dir;if(db.ob.seen.includes(id))continue;
+          const live=feed.price(base)||sg.entry;
+          if(Math.abs(live-sg.entry)>.5*sg.risk){db.ob.seen.push(id);continue;}      // already ran away from the signal candle
+          obOpen(base,sg,live,S,t);
+        }catch(e){errs.push(base+": "+String(e.message||e).slice(0,60));if(!/backing off/.test(String(e.message)))logErr(e);}
+      }
+      ob.err=errs.join(" · ");ob.lastScan=Date.now();
+    }finally{ob.scanning=false;}
+  }
+  /* the same rules replayed on each coin's own recent candles (about 80 days of 1h): what they would have done */
+  async function obBacktest(){
+    const S=db.settings;if(!feed||ob.btRunning)return db.ob.bt;ob.btRunning=true;
+    try{
+      const o=obOpts(S),all=[],per=[];
+      for(const base of S.obSyms){
+        try{const{c,c4}=await obLoad(base,S,true);if(c.length<300)continue;const X=context(c,c4,o),tr=simulate(X,o,S.cost,80);
+          for(const x of tr){x.base=base;all.push(x);}const sm=summarise(tr).all;per.push({base,n:sm.n,win:sm.win,avgR:sm.avgR,sumR:sm.sumR,days:Math.round(c.length*tfMs(S.obTf)/864e5)});}
+        catch(e){per.push({base,err:String(e.message||e).slice(0,60)});}
+      }
+      const cut=Date.now()-30*864e5;
+      db.ob.bt={at:Date.now(),tf:S.obTf,cost:S.cost,rules:{minRR:S.obMinRR,maxRR:S.obMaxRR,trend:S.obTrend,fresh:S.obFresh,retest:S.obRetest,sweep:S.obSweep,majorOnly:S.obMajorOnly},...summarise(all),last30:summarise(all.filter(x=>x.t>=cut)).all,per};
+      save();return db.ob.bt;
+    }finally{ob.btRunning=false;}
+  }
+  /* nearest live zones per coin for the waiting screen / chart */
+  function obWatch(){
+    const out=[];
+    for(const[base,e]of ob.ctx){
+      const{X}=e,c=X.c,i=c.length-1,px=feed.price(base)||c[i][4];
+      const alive=X.zones.filter(z=>z.j<i&&(z.brokenAt==null||z.brokenAt>i)&&i-z.j<=OB_DEF.maxAge);
+      const near=d=>alive.filter(z=>z.dir===d).map(z=>({lo:z.lo,hi:z.hi,major:z.major,tests:z.clusters.length,dist:d>0?(px-z.hi)/px*100:(z.lo-px)/px*100})).filter(z=>z.dist>-1).sort((a,b)=>a.dist-b.dist)[0]||null;
+      out.push({base:LBL(base),price:px,demand:near(1),supply:near(-1),bias:X.bias?X.bias[X.bias.length-1]:0});
+    }
+    return out;
+  }
+  let obTimer=null,obBtTimer=null;
+  function obStart(){
+    clearInterval(obTimer);clearInterval(obBtTimer);obTimer=null;obBtTimer=null;
+    if(!feed||db.settings.mode!=="ob"||!db.settings.enabled)return;
+    obTimer=setInterval(()=>obScan().catch(logErr),60000);obTimer.unref&&obTimer.unref();setTimeout(()=>obScan().catch(logErr),3000);
+    obBtTimer=setInterval(()=>obBacktest().catch(logErr),6*HOUR);obBtTimer.unref&&obBtTimer.unref();
+    if(!db.ob.bt||Date.now()-db.ob.bt.at>6*HOUR||db.ob.bt.tf!==db.settings.obTf)setTimeout(()=>obBacktest().catch(logErr),20000);
   }
 
   /* ---- learner ---- */
@@ -261,8 +370,9 @@ export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autost
     const w=a.filter(x=>x.net>0),gp=w.reduce((s,x)=>s+x.net,0),gl=-a.filter(x=>x.net<=0).reduce((s,x)=>s+x.net,0);
     return{n,win:r2(w.length/n*100),avg:r2(a.reduce((s,x)=>s+x.net,0)/n),sum:r2(a.reduce((s,x)=>s+x.net,0)),pf:gl>0?r2(gp/gl):null,best:r2(Math.max(...a.map(x=>x.net))),worst:r2(Math.min(...a.map(x=>x.net)))};
   }
+  function stat2(a){const r=a.filter(x=>Number.isFinite(x.r));return{n:r.length,sumR:r2(r.reduce((s,x)=>s+x.r,0)),avgR:r.length?r2(r.reduce((s,x)=>s+x.r,0)/r.length):null,byKind:Object.fromEntries([...new Set(a.map(x=>x.kind||"-"))].map(k=>{const q=a.filter(x=>(x.kind||"-")===k),w=q.filter(x=>x.net>0).length;return[k,{n:q.length,win:r2(w/q.length*100)}];}))};}
   function insights(){
-    const a=db.closed;if(a.length<40)return[];
+    const a=db.closed.filter(x=>modeOf(x)==="scalp");if(a.length<40)return[];
     const out=[];
     for(const[k,label]of[["volx","volume jump (×)"],["z","move vs its normal wiggle (z)"],["r60","60 s move (%, absolute)"],["pre","drift before the signal (%)"]]){
       const v=x=>{const y=x.f[k];return k==="r60"||k==="pre"?Math.abs(y):y;};
@@ -273,10 +383,12 @@ export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autost
     }
     return out;
   }
+  const modeOf=x=>x.mode==="ob"?"ob":"scalp";
   const view=()=>{
-    const S=db.settings,day=Date.now()-24*HOUR,c24=db.closed.filter(x=>x.t1>=day),now=Date.now();
-    return{settings:S,serverTime:now,open:db.open.map(x=>({id:x.id,sym:x.sym,base:x.base,side:x.side,t0:x.t0,entry:x.entry,now:x.last,gross:r3(x.gross),net:r3(x.net),mfe:r3(x.mfe),mae:r3(x.mae),tp:x.tp,sl:x.sl,strength:x.strength,f:x.f,maxHold:S.maxHoldMin*60})),
-      lastClosed:db.closed[0]||null,stats:{day:stat(c24),all:stat(db.closed),long:stat(db.closed.filter(x=>x.side==="LONG")),short:stat(db.closed.filter(x=>x.side==="SHORT"))},
+    const S=db.settings,day=Date.now()-24*HOUR,now=Date.now(),M=S.mode==="ob"?"ob":"scalp",CL=db.closed.filter(x=>modeOf(x)===M),c24=CL.filter(x=>x.t1>=day),OP=db.open.filter(x=>modeOf(x)===M);
+    return{settings:S,serverTime:now,mode:M,open:OP.map(x=>({id:x.id,sym:x.sym,base:x.base,side:x.side,t0:x.t0,entry:x.entry,now:x.last,gross:r3(x.gross),net:r3(x.net),mfe:r3(x.mfe),mae:r3(x.mae),tp:x.tp,sl:x.sl,strength:x.strength,f:x.f||{},maxHold:x.mode==="ob"?Math.round(S.obHold*tfMs(x.tf||S.obTf)/1000):S.maxHoldMin*60,setup:x.setup,kind:x.kind,major:x.major,rr:x.rr,stopPx:x.stopPx,tpPx:x.tpPx,be:x.be,tf:x.tf})),
+      lastClosed:CL[0]||null,stats:{day:stat(c24),all:stat(CL),long:stat(CL.filter(x=>x.side==="LONG")),short:stat(CL.filter(x=>x.side==="SHORT"))},
+      ob:M==="ob"?{syms:S.obSyms,watch:obWatch(),bt:db.ob.bt,btRunning:ob.btRunning,err:ob.err,lastScan:ob.lastScan,scanning:ob.scanning,live:stat2(CL)}:null,
       watch:[...cands.values()].filter(c=>!c.d).slice(0,4).map(c=>({base:c.base,side:c.dir>0?"LONG":"SHORT",age:Math.round((now-c.t0)/1000),dec:DEC})),
       learn:{tracked:cdb.done.length,total:cdb.total,active:cands.size,need:100,rejected:st.rejected,recent:rej,tuning,tune:cdb.tune,lastApply:cdb.lastApply},
       status:{...st,error:st.error,watching:bufs.size,since:st.lastPoll?Math.round((now-st.lastPoll)/1000):null}};
@@ -293,13 +405,15 @@ export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autost
   function loop(){clearTimeout(timer);timer=null;if(!db.settings.enabled){st.running=false;return;}st.running=true;timer=setTimeout(async()=>{await poll();loop();},db.settings.pollMs);}
 
   app.get("/api/nextra",(_q,res)=>res.json(view()));
-  app.get("/api/nextra/history",(req,res)=>{const n=Math.min(500,Math.max(1,+req.query.limit||100));res.json({closed:db.closed.slice(0,n),stats:view().stats,insights:insights()});});
-  app.put("/api/nextra/settings",alerts.auth,(req,res)=>{try{const was=db.settings.enabled;db.settings=cleanSettings(req.body,db.settings);save();if(db.settings.enabled&&!was){st.error="";}loop();res.json(view());}catch(e){res.status(400).json({error:e.message});}});
-  app.delete("/api/nextra/history",alerts.auth,(_q,res)=>{db.closed=[];db.open=[];save();res.json(view());});
+  app.get("/api/nextra/history",(req,res)=>{const n=Math.min(500,Math.max(1,+req.query.limit||100));res.json({mode:db.settings.mode==='ob'?'ob':'scalp',closed:db.closed.filter(x=>modeOf(x)===(db.settings.mode==='ob'?'ob':'scalp')).slice(0,n),stats:view().stats,insights:insights()});});
+  app.put("/api/nextra/settings",alerts.auth,(req,res)=>{try{const was=db.settings.enabled;db.settings=cleanSettings(req.body,db.settings);save();if(db.settings.enabled&&!was){st.error="";}loop();obStart();res.json(view());}catch(e){res.status(400).json({error:e.message});}});
+  app.delete("/api/nextra/history",alerts.auth,(_q,res)=>{const M=db.settings.mode==="ob"?"ob":"scalp";db.closed=db.closed.filter(x=>modeOf(x)!==M);db.open=db.open.filter(x=>modeOf(x)!==M);if(M==="ob")db.ob.seen=[];save();res.json(view());});
   app.post("/api/nextra/tune",alerts.auth,async(_q,res)=>{try{await tune(true);res.json(view());}catch(e){res.status(500).json({error:e.message});}});
   app.post("/api/nextra/tune/apply",alerts.auth,(_q,res)=>{const b=cdb.tune&&cdb.tune.best;if(!b)return res.status(400).json({error:"No learned setting to apply yet"});applySet(b.set,false);loop();res.json(view());});
   app.delete("/api/nextra/learn",alerts.auth,(_q,res)=>{cdb={done:[],tune:null,lastApply:0,total:0};cands.clear();newSince=0;cdirty=true;cflush();res.json(view());});
+  app.post("/api/nextra/ob/backtest",alerts.auth,async(_q,res)=>{try{await obBacktest();res.json(view());}catch(e){res.status(500).json({error:e.message});}});
+  app.get("/api/nextra/ob",(req,res)=>{const b=String(req.query.sym||"").toUpperCase().replace(/USDT$/,""),e=ob.ctx.get(b);if(!e)return res.status(404).json({error:"not scanned yet"});const{X}=e,i=X.c.length-1;res.json({base:b,tf:db.settings.obTf,zones:X.zones.filter(z=>z.j<i&&(z.brokenAt==null||z.brokenAt>i)&&i-z.j<=OB_DEF.maxAge).map(z=>({dir:z.dir,lo:z.lo,hi:z.hi,t:X.c[z.j][0],major:!!z.major,tests:z.clusters.length}))});});
   let tuneTimer=null;
-  if(autostart){loop();tuneTimer=setInterval(()=>{if(db.settings.enabled&&cdb.done.length>=100&&Date.now()-lastTune>25*MIN&&newSince>=20)tune(false);},5*MIN);tuneTimer.unref&&tuneTimer.unref();}
-  return{purge:ex=>{const n0=db.closed.length;db.closed=db.closed.filter(c=>!ex(c.sym));db.open=db.open.filter(c=>!ex(c.sym));for(const k of [...bufs.keys()])if(ex(k))bufs.delete(k);cdb.done=cdb.done.filter(c=>!ex(c.sym));if(db.closed.length!==n0)save();return n0-db.closed.length;},ingest,view,loop,flush,db:()=>db,cdb:()=>cdb,stat,bufs:()=>bufs,cands:()=>cands,tune,applySet};
+  if(autostart){loop();obStart();tuneTimer=setInterval(()=>{if(db.settings.enabled&&cdb.done.length>=100&&Date.now()-lastTune>25*MIN&&newSince>=20)tune(false);},5*MIN);tuneTimer.unref&&tuneTimer.unref();}
+  return{purge:ex=>{const n0=db.closed.length;db.closed=db.closed.filter(c=>c.mode==="ob"||!ex(c.sym));db.open=db.open.filter(c=>c.mode==="ob"||!ex(c.sym));for(const k of [...bufs.keys()])if(ex(k))bufs.delete(k);cdb.done=cdb.done.filter(c=>!ex(c.sym));if(db.closed.length!==n0)save();return n0-db.closed.length;},ingest,view,loop,flush,db:()=>db,cdb:()=>cdb,stat,bufs:()=>bufs,cands:()=>cands,tune,applySet};
 }
