@@ -19,7 +19,7 @@ export function createAlerts(ctx){
   const durable=!!(process.env.DATA_DIR||process.env.RAILWAY_VOLUME_MOUNT_PATH);
   const SITE=(process.env.PUBLIC_URL||(process.env.RAILWAY_PUBLIC_DOMAIN?"https://"+process.env.RAILWAY_PUBLIC_DOMAIN:"")).replace(/\/$/,"");
   const TG_API=(process.env.TELEGRAM_API_URL||"https://api.telegram.org").replace(/\/$/,"");
-  let db={rules:[],subs:[],log:[],golden:[],hits:{},vapid:null,settings:{futuresOnly:false,goldenExpireH:0,source:"futures",gate:{on:true,minScore:85,minConfirm:2},learn:{on:true,target:60,good:8,fiz:2}},gateStat:{pass:0,block:0,since:Date.now()}};
+  let db={rules:[],subs:[],log:[],golden:[],hits:{},vapid:null,settings:{futuresOnly:false,goldenExpireH:0,source:"futures",gate:{on:true,minScore:85,minConfirm:2},learn:{on:true,target:60,good:8,fiz:2}},gateStat:{pass:0,block:0,since:Date.now()},tg:{pausedUntil:0,off:{},mute:{}}};
   try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));db={...db,...d,rules:d.rules||[],subs:d.subs||[],log:d.log||[],golden:Array.isArray(d.golden)?d.golden:[],hits:d.hits&&typeof d.hits==='object'?d.hits:{},settings:{futuresOnly:false,goldenExpireH:0,source:"futures",gate:{on:true,minScore:85,minConfirm:2},...(d.settings||{})},gateStat:d.gateStat||db.gateStat};}catch{}
   /* the per-alert "futures only" checkbox is gone: one global switch (the toolbar button) covers every alert */
   if(db.rules.some(r=>r.futuresOnly))db.settings.futuresOnly=true;db.rules.forEach(r=>{delete r.futuresOnly;});
@@ -37,7 +37,20 @@ export function createAlerts(ctx){
   const stamp=(ch,ok,error)=>{last[ch]={ok,error:error||null,at:Date.now()};};
   const tgConfigured=()=>!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID);
   const waConfigured=()=>!!(process.env.WHATSAPP_ACCESS_TOKEN&&process.env.WHATSAPP_PHONE_NUMBER_ID&&process.env.WHATSAPP_TO);
-  async function sendTelegram(text){
+  /* ---- Telegram control center: one master pause, one switch (optionally timed) per source, and a 24 h count of what was sent / held back ---- */
+  const TG_SRC={rules:"Screener alerts (your RSI / volume rules)",bestbuy:"Golden BEST BUY / 2nd Leg",radar:"Early Pump Radar",setups:"Early Pump Setups (S+ / A / B)",nextra:"NEXTRA signals",other:"Everything else"};
+  const tgLog=[];                                                                 // {t,src,rule,held}
+  const tgCfg=()=>{if(!db.tg||typeof db.tg!=="object")db.tg={pausedUntil:0,off:{},mute:{}};db.tg.off=db.tg.off||{};db.tg.mute=db.tg.mute||{};return db.tg;};
+  function tgHeld(src,now=Date.now()){
+    const c=tgCfg();if(c.pausedUntil&&now<c.pausedUntil)return"paused";
+    if(c.off[src])return"off";
+    if(c.mute[src]&&now<c.mute[src])return"muted";
+    if(c.cap>0){let n=0;for(let i=tgLog.length-1;i>=0&&now-tgLog[i].t<3600000;i--)if(!tgLog[i].held)n++;if(n>=c.cap)return"cap";}
+    return null;
+  }
+  const tgKeep=()=>{const cut=Date.now()-24*3600000;while(tgLog.length&&tgLog[0].t<cut)tgLog.shift();if(tgLog.length>30000)tgLog.splice(0,tgLog.length-30000);};
+  async function sendTelegram(text,src="other",meta={}){
+    if(src!=="test"){const why=tgHeld(src);tgLog.push({t:Date.now(),src,rule:meta.rule||null,held:!!why});tgKeep();if(why)return;}
     if(!tgConfigured())throw Error("Telegram is not configured: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Railway Variables.");
     const token=process.env.TELEGRAM_BOT_TOKEN.trim(),chat=process.env.TELEGRAM_CHAT_ID.trim();
     try{
@@ -232,7 +245,7 @@ export function createAlerts(ctx){
     if(r.golden!==false)addGolden(r,sent);
     broadcast("alert",{rule:r.name,tf:r.tf,items:sent.slice(0,10),total:sent.length});
     const digest=sent.length>3,texts=digest?[digestText(r,sent)]:sent.map(it=>oneText(r,it)),pushes=digest?[digestPush(r,sent)]:sent.map(it=>onePush(r,it));
-    if(r.channels.telegram&&tgConfigured())(async()=>{for(const t of texts){try{await sendTelegram(t);}catch(e){logErr(e);}await sleep(500);}})();
+    if(r.channels.telegram&&tgConfigured())(async()=>{for(const t of texts){try{await sendTelegram(t,"rules",{rule:r.id});}catch(e){logErr(e);}await sleep(500);}})();
     if(r.channels.whatsapp&&waConfigured())sendWhatsApp(texts[0]).catch(logErr);
     if(r.channels.push&&db.subs.length)(async()=>{for(const p of pushes){try{await sendPush(p);}catch(e){logErr(e);}}})();
   }
@@ -309,7 +322,7 @@ export function createAlerts(ctx){
   app.post("/api/alerts/test",auth,async(req,res)=>{
     const ch=req.body?.channel;
     try{
-      if(ch==="telegram"){await sendTelegram("✅ NORDVEX test alert — Telegram is connected.");return res.json({ok:true,message:"Telegram test delivered — check your chat."});}
+      if(ch==="telegram"){await sendTelegram("✅ NORDVEX test alert — Telegram is connected.","test");return res.json({ok:true,message:"Telegram test delivered — check your chat."});}
       if(ch==="whatsapp"){await sendWhatsApp("NORDVEX test alert — WhatsApp connected.");return res.json({ok:true,message:"WhatsApp test accepted."});}
       if(ch==="push"){if(!db.subs.length)return res.status(400).json({error:"No device is subscribed yet — tap “Enable notifications on this device” first."});
         const r=await sendPush({title:"NORDVEX test",body:"Notifications are working on this device ✅",tag:"nvx-test",url:"/"},req.body?.endpoint);
@@ -326,5 +339,24 @@ export function createAlerts(ctx){
 
   function upsertManaged(key,body){const old=db.rules.find(r=>r.managed===key);const r={...clean(body,old&&old.id),managed:key,createdAt:old?old.createdAt:Date.now(),enabled:old?old.enabled:true};
     if(old){forget(old.id);db.rules[db.rules.indexOf(old)]=r;}else{if(db.rules.length>=30)throw Error("Maximum 30 alerts.");db.rules.push(r);}save();return r;}
+  function tgView(){
+    const c=tgCfg(),now=Date.now();tgKeep();
+    const cnt=(f,h)=>tgLog.filter(x=>f(x)&&now-x.t<h*3600000);
+    const src=Object.entries(TG_SRC).map(([k,label])=>({key:k,label,off:!!c.off[k],muteUntil:c.mute[k]&&c.mute[k]>now?c.mute[k]:0,sent1h:cnt(x=>x.src===k&&!x.held,1).length,sent24h:cnt(x=>x.src===k&&!x.held,24).length,held24h:cnt(x=>x.src===k&&x.held,24).length}));
+    const rules=db.rules.map(r=>({id:r.id,name:r.name,tf:r.tf,enabled:!!r.enabled,telegram:!!(r.channels&&r.channels.telegram),sent24h:cnt(x=>x.src==="rules"&&x.rule===r.id&&!x.held,24).length,sent1h:cnt(x=>x.src==="rules"&&x.rule===r.id&&!x.held,1).length}));
+    return{configured:tgConfigured(),last:last.telegram,pausedUntil:c.pausedUntil&&c.pausedUntil>now?c.pausedUntil:0,sources:src,cap:c.cap||0,rules,total1h:cnt(x=>!x.held,1).length,total24h:cnt(x=>!x.held,24).length,held24h:cnt(x=>x.held,24).length,now};
+  }
+  app.get("/api/tg",auth,(_q,res)=>res.json(tgView()));
+  app.put("/api/tg",auth,(req,res)=>{
+    const b=req.body||{},c=tgCfg(),now=Date.now();
+    if("pauseMin" in b){const m=Number(b.pauseMin);c.pausedUntil=m>0?now+Math.min(m,60*24*30)*60000:0;}
+    if("cap" in b)c.cap=Math.max(0,Math.min(5000,Math.round(Number(b.cap)||0)));
+    if(b.source&&TG_SRC[b.source]){
+      if("on" in b){c.off[b.source]=!b.on;if(b.on)delete c.mute[b.source];}
+      if("muteMin" in b){const m=Number(b.muteMin);if(m>0)c.mute[b.source]=now+Math.min(m,60*24*30)*60000;else delete c.mute[b.source];}
+    }
+    if(b.rule){const r=db.rules.find(x=>x.id===b.rule);if(r&&"telegram" in b){r.channels={...(r.channels||{}),telegram:!!b.telegram};}if(r&&"enabled" in b)r.enabled=!!b.enabled;}
+    if(b.allRulesTelegram!==undefined)for(const r of db.rules)r.channels={...(r.channels||{}),telegram:!!b.allRulesTelegram};
+    save();res.json(tgView());});
   return{purge:ex=>{let n=0;const bad=g=>ex(g.symbol||g.sym);const g0=db.golden.length;db.golden=db.golden.filter(g=>!bad(g));n+=g0-db.golden.length;for(const k of Object.keys(db.hits))if(ex(k)){delete db.hits[k];n++;}const l0=db.log.length;db.log=db.log.filter(x=>!ex(x.symbol));n+=l0-db.log.length;if(n){save();try{broadcast("golden",goldPublic());}catch{}}return n;},evaluate,reseed,explain,status,upsertManaged,rules:()=>db.rules,settings:()=>db.settings,sendTelegram,auth,golden:()=>db.golden,allHits:()=>db.hits,hitsOf:s=>(db.hits[s]||[]).map(h=>({t:h.t,p:h.p,tf:h.tf,held:!!h.held,rule:h.rule}))};
 }

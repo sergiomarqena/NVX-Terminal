@@ -16,6 +16,7 @@ const PRESETS={
   midnight:{name:"Midnight blue",bg:"#070b1a",grid:"#10173a",text:"#8aa0d6",up:"#3ddc97",down:"#ff5d7a",cross:"#5b6fb8",ma:"#ffd166",rsi:"#8ab4ff",border:"#1c2757"},
   terminal:{name:"Terminal green",bg:"#000000",grid:"#0a1f12",text:"#39d98a",up:"#00ff88",down:"#ff3355",cross:"#1f8f5a",ma:"#e6ff4d",rsi:"#00e0ff",border:"#0f3a22"},
   mono:{name:"Mono",bg:"#101010",grid:"#1c1c1c",text:"#bdbdbd",up:"#f2f2f2",down:"#6e6e6e",cross:"#8a8a8a",ma:"#ffffff",rsi:"#d0d0d0",border:"#2a2a2a"},
+  neon:{name:"Full black · glow",bg:"#000000",grid:"#080c0a",text:"#7fd9b5",up:"#00ffa3",down:"#ff2d6f",cross:"#3a6f5a",ma:"#ffe14d",rsi:"#00d9ff",border:"#0d1a14",glow:true},
   gold:{name:"Gold on black",bg:"#0b0905",grid:"#1c1708",text:"#c8b27a",up:"#ffd75e",down:"#c2412d",cross:"#8a7020",ma:"#ffffff",rsi:"#ffd75e",border:"#2e2610"}
 };
 const SITE={dark:PRESETS.night,glass:{...PRESETS.night,name:"Site",bg:"#0a1220",grid:"#16233b",text:"#a7b8d2",border:"#28395a"},light:{...PRESETS.tvlight,name:"Site"}};
@@ -107,10 +108,21 @@ function destroyCharts(){gl++;shown=null;for(const c of[priceChart,rsiChart]){tr
 
 /* ---------- data ---------- */
 function msg(t){const m=$("tv-msg");if(m){m.textContent=t||"";m.style.display=t?"flex":"none";}}
+/* the host sometimes answers a request with a plain-text "upstream connect error" page instead of JSON: retry quietly instead of showing a parser error */
+async function jget(url,tries=3){
+  let last=null;
+  for(let i=0;i<tries;i++){
+    try{const r=await fetch(url),t=await r.text();let d=null;try{d=JSON.parse(t);}catch{}
+      if(d&&(r.ok||r.status<500))return{r,d};last=Error(d&&d.error?d.error:"Connection hiccup");}
+    catch(e){last=e;}
+    await new Promise(z=>setTimeout(z,500*(i+1)));
+  }
+  const e=last||Error("Connection hiccup");e.soft=true;throw e;
+}
 async function load(full){
   const my=++token,sym=P.sym,iv=P.iv;if(!priceChart)return;
   try{
-    const r=await fetch("/api/klines?symbol="+encodeURIComponent(sym)+"&interval="+iv+"&limit=500"),d=await r.json();
+    const{r,d}=await jget("/api/klines?symbol="+encodeURIComponent(sym)+"&interval="+iv+"&limit=500");
     if(my!==token||!priceChart)return;
     if(!r.ok)throw Error(d.error||"Chart data unavailable");
     const cs=d.candles.map(x=>({time:x[0]/1000,open:x[1],high:x[2],low:x[3],close:x[4],volume:x[5]}));
@@ -127,7 +139,7 @@ async function load(full){
       if(i===cs.length-1)glide(md[i],vd[i]);else{main.update(md[i]);vSeries.update(vd[i]);}
       mSeries.update(ma[i]);if(rSeries)rSeries.update(rs[i]);}});
     lastTime=cs.at(-1).time;msg("");legend(null);head();loadHits(full);
-  }catch(e){if(my===token)msg(e.message);}
+  }catch(e){if(my!==token)return;if(e.soft&&cache.length)return;msg(e.soft?"Reconnecting to the data feed…":e.message);}
 }
 function head(){const s=snap.find(x=>x.symbol===P.sym),p=$("tv-px"),c=$("tv-chg");if(!p)return;const last=cache.at(-1);p.textContent=last?fmtP(last.close):"—";
   if(s&&Number.isFinite(s.change24h)){c.textContent=(s.change24h>=0?"+":"")+s.change24h.toFixed(2)+"% 24h";c.className=s.change24h>=0?"up":"dn";}else{c.textContent="";}}
@@ -138,7 +150,18 @@ function legend(t){
     '<span class="v"> Vol <i>'+kfmt(c.volume)+'</i>'+(m&&m.value&&P.volOn&&P.maOn?' · MA <i>'+kfmt(m.value)+'</i>':'')+'</span><span class="cd" id="tv-cd"></span>';
   countdown();
 }
-function countdown(){const e=$("tv-cd");if(!e||!lastTime)return;const left=Math.max(0,lastTime+IVSEC[P.iv]-Date.now()/1000),h=Math.floor(left/3600),m=Math.floor(left%3600/60),s=Math.floor(left%60);e.textContent=" · next candle "+(h?h+":":"")+String(m).padStart(h?2:1,"0")+":"+String(s).padStart(2,"0");}
+function cdLabel(){
+  glowFx();
+  const pe=$("tv-price-c");if(!pe||!main||!priceChart||!cache.length||!lastTime)return;
+  let el=$("tv-cdl");if(!el){el=document.createElement("div");el.id="tv-cdl";el.className="tv-cdl";pe.appendChild(el);}
+  const last=cache.at(-1);let y=null;try{y=main.priceToCoordinate(last.close);}catch{}
+  if(y==null||!isFinite(y)){el.style.display="none";return;}
+  const left=Math.max(0,Math.floor(lastTime+IVSEC[P.iv]-Date.now()/1000)),h=Math.floor(left/3600),m=Math.floor(left%3600/60),sec=left%60,c=colors();
+  el.textContent=(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(sec).padStart(2,"0");
+  let w=64;try{w=priceChart.priceScale("right").width()||64;}catch{}
+  el.style.cssText="display:block;width:"+w+"px;top:"+Math.round(y+11)+"px;background:"+(last.close>=last.open?c.up:c.down);
+}
+function countdown(){cdLabel();const e=$("tv-cd");if(!e||!lastTime)return;const left=Math.max(0,lastTime+IVSEC[P.iv]-Date.now()/1000),h=Math.floor(left/3600),m=Math.floor(left%3600/60),s=Math.floor(left%60);e.textContent=" · next candle "+(h?h+":":"")+String(m).padStart(h?2:1,"0")+":"+String(s).padStart(2,"0");}
 
 /* ---------- alert marks ---------- */
 async function loadHits(force){
@@ -216,8 +239,27 @@ function openPop(k){if(popKey===k){closePop();return;}popKey=k;const p=$("tv-pop
   document.querySelectorAll("#tv-bar [data-pop]").forEach(b=>b.classList.toggle("on",b.dataset.pop===k));wirePop(k);}
 function closePop(){popKey=null;const p=$("tv-pop");if(p)p.hidden=true;document.querySelectorAll("#tv-bar [data-pop]").forEach(b=>b.classList.remove("on"));}
 function rebuild(){buildCharts();load(true);}
+/* "Full black · glow": a blurred, brightened copy of the candle layer drawn on top with screen blending, so every candle gets a halo in its own colour */
+let glowRaf=0,glowAt=0;
+function glowDraw(t){
+  glowRaf=0;const pe=$("tv-price-c"),g=$("tv-glow");if(!pe||!g||!colors().glow)return;
+  glowRaf=requestAnimationFrame(glowDraw);if(t-glowAt<45)return;glowAt=t;
+  const cv=[...pe.querySelectorAll("canvas")].filter(c=>c!==g&&c.width>150&&c.height>100);if(!cv.length)return;
+  const W=Math.max(...cv.map(c=>c.width)),H=Math.max(...cv.map(c=>c.height)),src=cv.filter(c=>c.width===W&&c.height===H)[0],pr=pe.getBoundingClientRect(),r=src.getBoundingClientRect();
+  if(g.width!==W||g.height!==H){g.width=W;g.height=H;}
+  g.style.cssText="left:"+(r.left-pr.left)+"px;top:"+(r.top-pr.top)+"px;width:"+r.width+"px;height:"+r.height+"px";
+  const x=g.getContext("2d"),k=W/Math.max(1,r.width);x.clearRect(0,0,W,H);
+  x.filter="blur("+(3*k)+"px) brightness(1.5) saturate(1.6)";x.drawImage(src,0,0);
+  x.filter="blur("+(10*k)+"px) brightness(1.4) saturate(1.8)";x.globalAlpha=.8;x.drawImage(src,0,0);x.globalAlpha=1;x.filter="none";
+}
+function glowFx(){
+  const pe=$("tv-price-c");if(!pe)return;let g=$("tv-glow");const on=!!colors().glow&&("filter" in CanvasRenderingContext2D.prototype);
+  if(!on){if(g)g.remove();return;}
+  if(!g){g=document.createElement("canvas");g.id="tv-glow";g.className="tv-glow";pe.appendChild(g);}
+  if(!glowRaf)glowRaf=requestAnimationFrame(glowDraw);
+}
 function applyLook(recolorSeries){
-  if(!priceChart)return;const c=colors(),o=baseOpts();
+  if(!priceChart)return;const c=colors(),o=baseOpts();glowFx();
   for(const ch of[priceChart,rsiChart]){if(!ch)continue;try{ch.applyOptions({layout:o.layout,grid:o.grid,crosshair:o.crosshair});ch.priceScale("right").applyOptions({borderColor:c.border});ch.timeScale().applyOptions({borderColor:c.border});}catch{}}
   try{priceChart.applyOptions({watermark:{visible:P.wm,color:rgba(c.text,.07),text:P.sym.replace(/USDT$/,"")+" · "+P.iv}});}catch{}
   mSeries&&mSeries.applyOptions({color:c.ma});rSeries&&rSeries.applyOptions({color:c.rsi});
@@ -272,7 +314,7 @@ function paintIvs(){document.querySelectorAll("#tv-ivs [data-iv]").forEach(b=>b.
 async function loadSnap(){
   if(Date.now()-snapAt<14000)return;snapAt=Date.now();
   try{const[a,b]=await Promise.all([fetch("/api/market/snapshot",{cache:"no-store"}),fetch("/api/golden",{cache:"no-store"})]);
-    if(a.ok){const d=await a.json();snap=(d.coins||[]).map(c=>({symbol:c.symbol,base:c.base,price:c.price,change24h:c.change24h,vol:c.quoteVolume,fut:!!c.hasFutures}));
+    if(a.ok){const d=await a.json();snap=(d.coins||[]).map(c=>({symbol:c.symbol,base:c.base,price:c.price,change24h:c.change24h,vol:c.quoteVolume,fut:!!c.hasFutures,mon:!!c.monitor}));
       const dl=$("tv-dl");if(dl&&!dl.children.length)dl.innerHTML=snap.map(c=>'<option value="'+esc(c.base)+'">').join("");}
     if(b.ok){const g=await b.json();goldSyms=(g.list||[]).map(x=>x.symbol);}
     renderWL();head();}catch{}
@@ -283,9 +325,10 @@ function renderWL(){
   if(q)l=l.filter(c=>c.base.toUpperCase().includes(q)||c.symbol.includes(q));
   else if(P.wlTab==="gold"){const m=new Map(snap.map(c=>[c.symbol,c]));l=goldSyms.map(s=>m.get(s)).filter(Boolean);}
   else if(P.wlTab==="gain")l=[...snap].filter(c=>Number.isFinite(c.change24h)).sort((a,b)=>b.change24h-a.change24h).slice(0,60);
+  else if(P.wlTab==="mon")l=[...snap].filter(c=>c.mon).sort((a,b)=>(b.vol||0)-(a.vol||0));
   else if(P.wlTab==="vol")l=[...snap].sort((a,b)=>(b.vol||0)-(a.vol||0)).slice(0,60);
   else l=[...snap].sort((a,b)=>a.base.localeCompare(b.base)).slice(0,120);
-  el.innerHTML=l.length?l.slice(0,150).map(c=>'<button class="tv-wr'+(c.symbol===P.sym?" on":"")+'" data-s="'+esc(c.symbol)+'"><b>'+esc(c.base)+'</b>'+(c.fut?'':'<small>spot</small>')+'<span>'+fmtP(c.price)+'</span><em class="'+(c.change24h>=0?"up":"dn")+'">'+(Number.isFinite(c.change24h)?(c.change24h>=0?"+":"")+c.change24h.toFixed(1)+"%":"—")+'</em></button>').join(""):'<p class="muted">'+(P.wlTab==="gold"&&!q?"No Golden coins yet — they appear here when your alerts fire.":"Nothing found.")+'</p>';
+  el.innerHTML=l.length?l.slice(0,150).map(c=>'<button class="tv-wr'+(c.symbol===P.sym?" on":"")+'" data-s="'+esc(c.symbol)+'"><b>'+esc(c.base)+(c.mon?'<small class="tv-mon" title="On MEXC monitoring list">⚠</small>':'')+'</b>'+(c.fut?'':'<small>spot</small>')+'<span>'+fmtP(c.price)+'</span><em class="'+(c.change24h>=0?"up":"dn")+'">'+(Number.isFinite(c.change24h)?(c.change24h>=0?"+":"")+c.change24h.toFixed(1)+"%":"—")+'</em></button>').join(""):'<p class="muted">'+(P.wlTab==="gold"&&!q?"No Golden coins yet — they appear here when your alerts fire.":P.wlTab==="mon"&&!q?"No coin is on MEXC's futures monitoring (assessment) list right now. Coins MEXC flags for possible delisting show up here while they are still tradeable.":"Nothing found.")+'</p>';
   el.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{setSym(b.dataset.s);if(innerWidth<860)toggleWL(false);});
 }
 function toggleWL(v){P.wl=v==null?!P.wl:v;save();const b=$("tv-body");if(b)b.classList.toggle("wl-on",P.wl);}
@@ -309,7 +352,7 @@ function skeleton(){
     '<div class="tv-body wl-on" id="tv-body"><div class="tv-tools" id="tv-tools"><button data-tool="h" title="Horizontal line">─</button><button data-tool="t" title="Trend line">╱</button><button id="tv-fit" title="Fit all candles / reset view">⤢</button></div>'+
     '<div class="tv-main"><div class="tv-leg" id="tv-leg"></div><div class="tv-hint" id="tv-hint" style="display:none"></div><div id="tv-price-c" class="tv-pc"></div><div class="tv-split" id="tv-split" title="Drag to resize the RSI pane"></div><div id="tv-rsi-c" class="tv-rc"></div>'+
     '<div class="tv-sc" id="tv-sc"><button data-sc="0" title="Auto-fit the price scale">Auto</button><button data-sc="1" title="Logarithmic price scale">log</button><button data-sc="2" title="Percentage price scale">%</button></div><div class="tv-msg" id="tv-msg" style="display:none"></div></div>'+
-    '<aside class="tv-wl" id="tv-wl"><div class="tv-wh"><input id="tv-wq" placeholder="Search coins" autocomplete="off"><button class="tv-wx" id="tv-wx" aria-label="Close list">×</button></div><div class="tv-wt"><button data-wt="gold">Golden ✦</button><button data-wt="gain">Gainers</button><button data-wt="vol">Volume</button><button data-wt="all">All</button></div><div class="tv-wb" id="tv-wl-body"></div></aside></div></div>';
+    '<aside class="tv-wl" id="tv-wl"><div class="tv-wh"><input id="tv-wq" placeholder="Search coins" autocomplete="off"><button class="tv-wx" id="tv-wx" aria-label="Close list">×</button></div><div class="tv-wt"><button data-wt="gold">Golden ✦</button><button data-wt="gain">Gainers</button><button data-wt="mon" title="Coins MEXC has put on its futures assessment (monitoring) list: still tradeable, but they can be delisted">Monitoring</button><button data-wt="vol">Volume</button><button data-wt="all">All</button></div><div class="tv-wb" id="tv-wl-body"></div></aside></div></div>';
   const q=$("tv-q"),go=()=>{const v=q.value.trim();if(v)setSym(v);q.blur();};
   q.addEventListener("keydown",e=>{if(e.key==="Enter")go();});q.addEventListener("change",go);q.addEventListener("focus",()=>q.select());
   $("tv-ivs").onclick=e=>{const b=e.target.closest("[data-iv]");if(!b)return;P.iv=b.dataset.iv;save();paintIvs();cache=[];lastTime=0;applyLook(false);load(true);};
@@ -342,7 +385,7 @@ window.NvxTV={
     document.querySelectorAll("#tv-sc [data-sc]").forEach(b=>b.classList.toggle("on",+b.dataset.sc===P.scale&&P.scale!==0));
     applyLook(false);
     clearInterval(timer);timer=setInterval(()=>{if(!document.hidden){load(false);loadSnap();}},5000);
-    clearInterval(tick);tick=setInterval(countdown,1000);setTimeout(fit,200);},
+    clearInterval(tick);tick=setInterval(countdown,250);setTimeout(fit,200);},
   hide(){isOpen=false;clearInterval(timer);clearInterval(tick);timer=tick=null;token++;closePop();destroyCharts();},
   open(sym,iv){if(iv&&IVS.includes(iv)){P.iv=iv;}P.sym=norm(sym)||P.sym;save();if(typeof window.NvxSetTab==="function")window.NvxSetTab("chart");}
 };

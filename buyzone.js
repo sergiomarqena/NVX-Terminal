@@ -148,7 +148,7 @@ export function createBuyZone({app,coins,calc,rsi,alerts,broadcast,logErr}){
       const f=x=>{const v=sig(x);return v==null?"—":String(v);},cur=(nowP/p0-1)*100;
       const msg=[(kind==="leg"?"🚀 2ND LEG":"✦ BEST BUY")+" update · "+g.base,"Up "+hit+"% since the "+(kind==="leg"?"2nd Leg":"BEST BUY")+" signal (now "+(cur>=0?"+":"")+cur.toFixed(1)+"%, highest "+(pk>=0?"+":"")+pk.toFixed(1)+"%)",
         "Signal price "+f(p0)+" → now "+f(nowP)+" · signalled "+Math.round((now-at)/60000)+" min ago","Decision aid only, not financial advice."];
-      alerts.sendTelegram(msg.join("\n")).catch(e=>logErr(e));
+      alerts.sendTelegram(msg.join("\n"),"bestbuy").catch(e=>logErr(e));
     }
     return true;
   }
@@ -163,7 +163,7 @@ export function createBuyZone({app,coins,calc,rsi,alerts,broadcast,logErr}){
       (L2?"Breakout area ":"Entry zone ")+f(m.zone[0])+" – "+f(m.zone[1]),
       "RSI 15m "+(m.r15==null?"—":m.r15.toFixed(0))+" · 1h "+(m.r1h==null?"—":m.r1h.toFixed(0))+" · 4h "+(m.r4h==null?"—":m.r4h.toFixed(0)),
       (L2?"Paused "+(m.leg.pause).toFixed(0)+"% range, now "+m.leg.chase.toFixed(1)+"% above its high":"Pullback "+m.retr.toFixed(0)+"% of the pump")+" · alert: "+(g.rule||"")+(g.tf?" ("+g.tf+")":""),"Decision aid only, not financial advice."];
-    alerts.sendTelegram(lines.join("\n")).catch(e=>logErr(e));
+    alerts.sendTelegram(lines.join("\n"),"bestbuy").catch(e=>logErr(e));
   }
 
   /* ---- statistics: did the alerts / the buy zone actually work? ---- */

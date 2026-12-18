@@ -144,7 +144,7 @@ export function createRadar({app,coins,calc,alerts,logErr,broadcast=()=>{},daily
     const f=x=>{const v=sig(x);return v==null?"—":String(v);};
     const lines=[(e.kind==="burst"?"⚡ VOLUME BURST · ":"🛰 EARLY PUMP · ")+e.base,"+"+e.move.toFixed(1)+"% in "+(e.kind==="burst"?"5":"10")+" min · volume "+e.surge.toFixed(1)+"× its normal rate","Price "+f(e.price)+" · up "+e.hour.toFixed(1)+"% in the last hour"+(e.r15!=null?" · RSI 15m "+e.r15.toFixed(0):""),
       "Early flag only: it may still fade. Check the chart, use a stop. Not financial advice."];
-    alerts.sendTelegram(lines.join("\n")).catch(x=>logErr(x));
+    alerts.sendTelegram(lines.join("\n"),"radar").catch(x=>logErr(x));
   }
 
   function stats(){

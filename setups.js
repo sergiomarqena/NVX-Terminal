@@ -218,7 +218,7 @@ export function createSetups({app,coins,daily=null,radar,calc,fetchRows,trades,d
     const ok=CHECKS.filter(([k])=>ev.checks[k]===true).map(([k,l])=>"✔ "+l+" ("+ev.vals[k]+")"),no=CHECKS.filter(([k])=>ev.checks[k]===false).map(([k,l])=>"✘ "+l);
     const lines=[(ev.tier==="sp"?"🌟 ":ev.tier==="a"?"🟢 ":"🔵 ")+"EARLY PUMP "+lab+" · "+ev.base+"/USDT","Confirmations "+ev.score+" · price "+(sig(ev.price)||"—")+(x.h1!=null?" · "+(x.h1>=0?"+":"")+x.h1.toFixed(1)+"% in 1h":""),...ok.slice(0,9),no.length?no.join(" · "):"",
       st&&st.resolved>=5?"Record of "+lab+": "+st.hit+"% hit +"+S().hitPct+"% before -"+S().missPct+"% ("+st.resolved+" setups measured)":"Record still being measured.","Setup, not a guarantee - use a stop. Not financial advice."].filter(Boolean);
-    alerts.sendTelegram(lines.join("\n")).catch(e=>logErr(e));
+    alerts.sendTelegram(lines.join("\n"),"setups").catch(e=>logErr(e));
   }
 
   function stats(){

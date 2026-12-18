@@ -81,7 +81,7 @@ function moveOf(c,tf){
   if(m<8)return null;const sd=Math.sqrt(Math.max(0,s2/m-(s/m)*(s/m)))||1e-6,z=(p/q-1)/(sd*Math.sqrt(k));
   return[Math.round((p/q-1)*10000)/100,Math.max(-9,Math.min(9,Math.round(z*10)/10))];}
 function snapshot(c){const rsis={};for(const tf of TF)rsis[tf]=calc(c,tf);const vals=Object.values(rsis).filter(Number.isFinite),avg=vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:null,up=["15m","1h","4h"].every(t=>rsis[t]!=null&&rsis[t]>50),down=["15m","1h","4h"].every(t=>rsis[t]!=null&&rsis[t]<50),h=c.frames["1h"]?.closes||[],change1h=h.length>1&&h[h.length-2]!==0?(h[h.length-1]-h[h.length-2])/h[h.length-2]*100:null;const mv={};for(const t of ["5m","15m","1h","4h","1d"]){const m=moveOf(c,t);if(m)mv[t]=m;}
-  return{symbol:c.symbol,base:c.base,price:c.price,change24h:c.change24h,change1h,mv,quoteVolume:c.quoteVolume,openInterest:c.openInterest||null,oiRank:c.oiRank||null,oi1h:c.oi1h??null,oi4h:c.oi4h??null,fr:c.funding==null?null:Math.round(c.funding*1000)/1000,hasFutures:!!c.hasFutures,mcap:c.mcap||null,mcapRank:c.mcapRank||null,name:c.mcapName||null,rsis,averageRsi:round(avg),zone:zone(rsis["4h"]),confluence:up?"BULLISH":down?"BEARISH":"MIXED",divergence:c.divergence||"NONE",updatedAt:c.updatedAt||0};}
+  return{symbol:c.symbol,base:c.base,price:c.price,change24h:c.change24h,change1h,mv,quoteVolume:c.quoteVolume,openInterest:c.openInterest||null,oiRank:c.oiRank||null,oi1h:c.oi1h??null,oi4h:c.oi4h??null,fr:c.funding==null?null:Math.round(c.funding*1000)/1000,hasFutures:!!c.hasFutures,monitor:!!c.monitor,mcap:c.mcap||null,mcapRank:c.mcapRank||null,name:c.mcapName||null,rsis,averageRsi:round(avg),zone:zone(rsis["4h"]),confluence:up?"BULLISH":down?"BEARISH":"MIXED",divergence:c.divergence||"NONE",updatedAt:c.updatedAt||0};}
 function broadcast(type,data){if(!clients.size)return;const msg=JSON.stringify({type,data,at:Date.now()});for(const ws of clients)if(ws.readyState===WebSocket.OPEN)ws.send(msg);}
 /* live broadcasts only carry coins whose snapshot changed since the last broadcast (a new connection gets the full list) */
 const lastSent=new Map();
@@ -155,13 +155,14 @@ let forceSpot=false;
 const SRC=()=>{if(forceSpot)return"spot";try{return alerts.settings().source==="spot"?"spot":"futures";}catch{return"futures";}};
 /* stock perpetuals (NVOSTOCK, WATSTOCK ...) and forex pairs are not crypto: left out of the screener, Pump Lab and alerts. Real coins and new listings are never touched (stocks match by name ending in STOCK, forex by exact currency code). SCREENER_EXCLUDE adds more names. */
 const FIAT=new Set(["EUR","GBP","JPY","AUD","CAD","CHF","NZD","CNH","CNY","TRY","BRL","RUB","MXN","SGD","HKD","KRW","INR","ZAR","SEK","NOK","DKK","PLN","THB","IDR","PHP","TWD","ILS","AED","SAR","CZK","HUF"]);
+const STABLE=new Set(["USDC","FDUSD","TUSD","USDE","USD1","DAI","PYUSD","BUSD","USDD","USDP","USDG","RLUSD","EURC","EURT","AEUR","GUSD","LUSD","SUSD","USDS","USDX","UST","USTC","XUSD","BFUSD","USDT0"]);
 const EXTRA_EX=new Set(String(process.env.SCREENER_EXCLUDE||"").toUpperCase().split(/[,\s]+/).filter(Boolean));
 /* stocks, ETFs and commodity contracts that MEXC lists without the STOCK suffix (TESLA, SPY, SOXL ...) */
 const TRADFI=new Set("TESLA TSLA SPY QQQ TQQQ SQQQ DIA IWM SOXL SOXS SNXX MUU TSLL NVDL NVDA AAPL MSFT GOOGL AMZN MSTR GLD SLV USO UVXY XAU XAG XPT XPD SILVER USOIL UKOIL BRENT WTI NATGAS ALUMINUM".split(" "));
 /* MEXC marks its stock / ETF / index / commodity / oil / pre-IPO contracts itself: type 2 and "mc-trade-zone-tradfi | Stock | usstocks | stockindex | ETF | metals | Commodities | OIL" plates (checked on the live contract list) */
 const TRADFI_PLATE=/^mc-trade-zone-(tradfi|stock|usstocks|stockindex|etf|metals|metalsfutures|commodities|oil|forex|fx|indices|index)$/i;
 const isTradfiContract=r=>Number(r.type)===2||(Array.isArray(r.conceptPlate)&&r.conceptPlate.some(p=>TRADFI_PLATE.test(String(p))));
-const nonCrypto=base=>{const b=String(base||"").toUpperCase();return /STOCK$/.test(b)||FIAT.has(b)||TRADFI.has(b)||EXTRA_EX.has(b);};
+const nonCrypto=base=>{const b=String(base||"").toUpperCase();return /STOCK$/.test(b)||FIAT.has(b)||STABLE.has(b)||TRADFI.has(b)||EXTRA_EX.has(b);};
 let excludedNames=[];
 const MULT=/^(1000000|100000|10000|1000|1M)(?=[A-Z])/;
 async function spotUniverse(){
@@ -214,7 +215,7 @@ async function refreshTickers(){
 
 /* ---- MEXC futures open interest ------------------------------------------------------------- */
 async function futGet(path){const r=await fetch(FUT+path,{headers:{"user-agent":"NORDVEX-RSI-Screener/2.0"},signal:AbortSignal.timeout(15000)});if(!r.ok)throw new Error("MEXC futures HTTP "+r.status+" "+path);const d=await r.json();if(d.success===false||(d.code!==undefined&&d.code!==0&&d.code!==200))throw new Error("MEXC futures "+d.code+": "+(d.message||"request failed"));return d.data;}
-async function refreshContracts(){const rows=await futGet("/api/v1/contract/detail"),arr=Array.isArray(rows)?rows:rows?[rows]:[],next=new Map(),info=new Map();for(const r of arr){if(r.quoteCoin&&r.quoteCoin!=="USDT")continue;if(r.state!==undefined&&Number(r.state)!==0)continue;if(num(r.contractSize)>0){next.set(r.symbol,num(r.contractSize));info.set(r.symbol,{size:num(r.contractSize),base:String(r.baseCoin||r.symbol.split("_")[0]),tradfi:isTradfiContract(r)});}}contractMeta=next;contractInfo=info;}
+async function refreshContracts(){const rows=await futGet("/api/v1/contract/detail"),arr=Array.isArray(rows)?rows:rows?[rows]:[],next=new Map(),info=new Map();for(const r of arr){if(r.quoteCoin&&r.quoteCoin!=="USDT")continue;if(r.state!==undefined&&Number(r.state)!==0)continue;if(num(r.contractSize)>0){next.set(r.symbol,num(r.contractSize));info.set(r.symbol,{size:num(r.contractSize),base:String(r.baseCoin||r.symbol.split("_")[0]),tradfi:isTradfiContract(r),appraisal:Number(r.appraisal)===1||r.appraisal===true});}}contractMeta=next;contractInfo=info;}
 /* open-interest history: a snapshot of every coin's OI every 5 min (kept 48 h, saved to oi-hist.json at 15 min resolution), so "OI change in 1 h / 4 h"
    can be shown and the Pump Lab can test it going forward. oi1h / oi4h = % change, null until there is enough history. */
 const OI_STEP=5*60000,OI_KEEP=48*3600000,OI_FILE=DATA_DIR+"/oi-hist.json",oiHist=new Map();let oiLast=0,oiSaved=0;
@@ -239,7 +240,7 @@ function saveOI(){
 async function refreshOI(){
   if(!contractMeta.size)await refreshContracts();
   const rows=await futGet("/api/v1/contract/ticker"),arr=Array.isArray(rows)?rows:rows?[rows]:[];
-  for(const c of state.coins.values()){c.openInterest=null;c.oiRank=null;c.hasFutures=contractMeta.has(c.symbol.replace(/USDT$/,"_USDT"));}
+  for(const c of state.coins.values()){c.openInterest=null;c.oiRank=null;c.hasFutures=contractMeta.has(c.symbol.replace(/USDT$/,"_USDT"));c.monitor=!!(contractInfo.get(c.symbol.replace(/USDT$/,"_USDT"))||{}).appraisal;}
   let matched=0;
   for(const r of arr){const sym=String(r.symbol||"");if(!sym.endsWith("_USDT"))continue;const c=state.coins.get(sym.replace("_","")),size=contractMeta.get(sym);if(!c||!size)continue;const oi=num(r.holdVol)*size*(num(r.fairPrice)||num(r.lastPrice)||c.price);if(oi>0){c.openInterest=oi;matched++;}}
   [...state.coins.values()].filter(c=>c.openInterest).sort((a,b)=>b.openInterest-a.openInterest).forEach((c,i)=>{c.oiRank=i+1;});

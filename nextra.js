@@ -119,7 +119,7 @@ export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autost
   function flush(){saveT=null;if(dirty){dirty=false;try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(FILE+".tmp",JSON.stringify({settings:db.settings,open:db.open,closed:db.closed.slice(0,1000)}));fs.renameSync(FILE+".tmp",FILE);}catch(e){logErr(e);}}cflush();}
   function cflush(){csaveT=null;if(!cdirty)return;cdirty=false;try{fs.mkdirSync(DIR,{recursive:true});fs.writeFileSync(CFILE+".tmp",JSON.stringify({v:VER,...cdb}));fs.renameSync(CFILE+".tmp",CFILE);}catch(e){logErr(e);}}
 
-  const tg=async text=>{try{if(alerts&&alerts.sendTelegram)await alerts.sendTelegram(text);}catch(e){logErr(e);}};
+  const tg=async text=>{try{if(alerts&&alerts.sendTelegram)await alerts.sendTelegram(text,"nextra");}catch(e){logErr(e);}};
   const fmtP=p=>p>=100?p.toFixed(2):p>=1?p.toFixed(4):p>=.01?p.toFixed(5):p.toPrecision(4);
 
   function openTrade(c,price,S,t){
