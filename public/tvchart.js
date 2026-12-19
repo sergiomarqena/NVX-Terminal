@@ -77,6 +77,7 @@ function buildCharts(){
     for(const[p,col,s]of[[P.rsiHi,"#ff4568",2],[50,rgba(c.text,.45),3],[P.rsiLo,"#25c4b7",2]])rSeries.createPriceLine({price:p,color:col,lineWidth:1,lineStyle:s,axisLabelVisible:p!==50,title:""});
     const link=(a,b)=>a.timeScale().subscribeVisibleLogicalRangeChange(r=>{if(syncing||!r)return;syncing=true;try{b.timeScale().setVisibleLogicalRange(r);}catch{}syncing=false;});
     link(priceChart,rsiChart);link(rsiChart,priceChart);
+    priceChart.timeScale().subscribeVisibleLogicalRangeChange(r=>{if(r&&r.from<25)loadOlder();});
     rsiChart.subscribeCrosshairMove(p=>{if(xs)return;xs=true;try{if(p&&p.time){const c=byTime.get(p.time);if(c)priceChart.setCrosshairPosition(c.close,p.time,main);}else priceChart.clearCrosshairPosition();}catch{}xs=false;});
   }
   priceChart.subscribeCrosshairMove(p=>{legend(p&&p.time?p.time:null);if(xs||!rsiChart)return;xs=true;try{if(p&&p.time){const v=rsiMap.get(p.time);if(v!=null)rsiChart.setCrosshairPosition(v,p.time,rSeries);}else rsiChart.clearCrosshairPosition();}catch{}xs=false;});
@@ -119,14 +120,33 @@ async function jget(url,tries=3){
   }
   const e=last||Error("Connection hiccup");e.soft=true;throw e;
 }
+let older=[],oldBusy=false,oldDone=false,oldKey="";
+/* scrolling left past the first candle loads 500 older ones (until the exchange has no more) */
+async function loadOlder(){
+  if(oldBusy||oldDone||!priceChart||!base.length)return;oldBusy=true;const my=token,sym=P.sym,iv=P.iv,first=(older.length?older[0]:base[0]).time;
+  try{const{r,d}=await jget("/api/klines?symbol="+encodeURIComponent(sym)+"&interval="+iv+"&limit=500&before="+Math.round(first*1000-1));
+    if(my!==token||sym!==P.sym||iv!==P.iv||!priceChart)return;if(!r.ok)throw Error(d.error||"");
+    const add=d.candles.map(x=>({time:x[0]/1000,open:x[1],high:x[2],low:x[3],close:x[4],volume:x[5]})).filter(c=>c.time<first);
+    if(add.length<5){oldDone=true;return;}
+    const vr=priceChart.timeScale().getVisibleLogicalRange();older=add.concat(older);if(older.length>6000)older=older.slice(-6000);
+    const cs=older.concat(base);cache=cs;byTime=new Map(cs.map(c=>[c.time,c]));
+    const md=mainData(cs),vd=volData(cs),ma=smaVol(cs,P.maLen),rs=rSeries?rsiData(cs,P.rsiLen):null;
+    if(rs)rsiMap=new Map(rs.filter(x=>x.value!=null).map(x=>[x.time,x.value]));
+    gl++;main.setData(md);vSeries.setData(vd);mSeries.setData(ma);if(rSeries)rSeries.setData(rs);shown={m:md[md.length-1],v:vd[vd.length-1]};
+    if(vr)try{priceChart.timeScale().setVisibleLogicalRange({from:vr.from+add.length,to:vr.to+add.length});}catch{}
+    drawMarks();renderDrawings();
+  }catch(e){try{console.warn("older candles:",e.message);}catch{}}finally{oldBusy=false;}
+}
+let base=[];
 async function load(full){
-  const my=++token,sym=P.sym,iv=P.iv;if(!priceChart)return;
+  const my=++token,sym=P.sym,iv=P.iv;if(!priceChart)return;if(full){older=[];oldDone=false;oldBusy=false;}
   try{
     const{r,d}=await jget("/api/klines?symbol="+encodeURIComponent(sym)+"&interval="+iv+"&limit=500");
     if(my!==token||!priceChart)return;
     if(!r.ok)throw Error(d.error||"Chart data unavailable");
-    const cs=d.candles.map(x=>({time:x[0]/1000,open:x[1],high:x[2],low:x[3],close:x[4],volume:x[5]}));
+    let cs=d.candles.map(x=>({time:x[0]/1000,open:x[1],high:x[2],low:x[3],close:x[4],volume:x[5]}));
     if(!cs.length)throw Error("No candles returned for this pair");
+    base=cs;if(older.length){const f=cs[0].time;const o=older.filter(c=>c.time<f);if(o.length!==older.length)older=o;cs=older.concat(cs);}
     cache=cs;byTime=new Map(cs.map(c=>[c.time,c]));
     const md=mainData(cs),vd=volData(cs),ma=smaVol(cs,P.maLen),rs=rSeries?rsiData(cs,P.rsiLen):null;
     if(rs)rsiMap=new Map(rs.filter(x=>x.value!=null).map(x=>[x.time,x.value]));

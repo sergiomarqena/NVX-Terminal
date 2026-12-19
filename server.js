@@ -309,10 +309,10 @@ function limited(req,max){const ip=req.ip||"?",now=Date.now(),h=hits.get(ip);if(
 setInterval(()=>{const now=Date.now();for(const[k,v]of hits)if(now>v.reset)hits.delete(k);},60000).unref();
 const klineCache=new Map();
 /* shared by the chart endpoint and the alert volume filter: 4s cache, concurrent callers share one request */
-function klines(symbol,iv,limit){
-  const key=symbol+"|"+iv+"|"+limit,now=Date.now();let entry=klineCache.get(key);
+function klines(symbol,iv,limit,endMs){
+  const key=symbol+"|"+iv+"|"+limit+(endMs?"|"+endMs:""),now=Date.now();let entry=klineCache.get(key);
   if(!entry||now-entry.at>=4000){
-    const p=fetchRows(symbol,iv,limit).then(rows=>({symbol,interval:iv,candles:rows.map(x=>[num(x[0]),num(x[1]),num(x[2]),num(x[3]),num(x[4]),num(x[5])])}));
+    const p=fetchRows(symbol,iv,limit,endMs).then(rows=>({symbol,interval:iv,candles:rows.map(x=>[num(x[0]),num(x[1]),num(x[2]),num(x[3]),num(x[4]),num(x[5])])}));
     entry={at:now,p};klineCache.set(key,entry);p.catch(()=>{if(klineCache.get(key)===entry)klineCache.delete(key);});
     if(klineCache.size>300)for(const k of[...klineCache.keys()].slice(0,100))klineCache.delete(k);}
   return entry.p;}
@@ -321,7 +321,8 @@ app.get("/api/klines",async(req,res)=>{
   const symbol=String(req.query.symbol||"").toUpperCase(),iv=String(req.query.interval||"15m"),limit=Math.min(500,Math.max(30,Math.floor(Number(req.query.limit))||300));
   if(!state.coins.has(symbol))return res.status(404).json({error:"Unknown symbol."});
   if(!REST_TF[iv])return res.status(400).json({error:"Unsupported interval."});
-  try{res.json(await klines(symbol,iv,limit));}catch(e){res.status(502).json({error:e.message});}});
+  const before=Number(req.query.before)>0?Math.floor(Number(req.query.before)):0;
+  try{res.json(await klines(symbol,iv,limit,before||undefined));}catch(e){res.status(502).json({error:e.message});}});
 let huntRef=null;
 const alerts=createAlerts({app,coins:()=>state.coins,calc,rsi,TF,TF_MS,klines,gate:c=>pumplab.gateInfo(c),learn:c=>huntRef?huntRef.score(c):null,momentum:c=>huntRef?huntRef.feats(c):null,onLearnSettings:()=>{if(huntRef)setTimeout(()=>huntRef.retrain(),50);},broadcast,logErr,ready:()=>state.progress.percent>=90});
 const buyzone=createBuyZone({app,coins:()=>state.coins,calc,rsi,alerts,broadcast,logErr});
