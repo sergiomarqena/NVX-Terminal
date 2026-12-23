@@ -105,7 +105,7 @@ function renderPlot(){
   const vw=view.x1-view.x0,vh=view.y1-view.y0,zoomed=vw<.999||vh<.999;
   const sx=f=>L+(f-view.x0)/vw*iw,sy=f=>T+(view.y1-f)/vh*ih,fxOf=v=>Math.max(0,Math.min(1,(v-min)/(max-min||1)));
   let out='<defs><clipPath id="plot-clip"><rect x="'+L+'" y="0" width="'+iw+'" height="'+(T+ih)+'"/></clipPath></defs><g clip-path="url(#plot-clip)">',axisOut="";
-  const LT=document.documentElement.dataset.theme==="light",GRID=LT?"#a9b6c8":"#34404d",bands=[[70,100,"#ff4568","OVERBOUGHT"],[60,70,"#f39b36","STRONG"],[40,60,LT?"#8795a8":"#35404c","NEUTRAL"],[30,40,LT?"#14a99b":"#0d7770","WEAK"],[0,30,LT?"#0e8c80":"#0b4945","OVERSOLD"]];
+  const LT=document.documentElement.dataset.theme==="light",GRID=LT?"#a9b6c8":"#34404d",bands=[[70,100,"#ff4568","OVERBOUGHT"],[60,70,"#a85cf0","STRONG"],[40,60,LT?"#8795a8":"#35404c","NEUTRAL"],[30,40,LT?"#14a99b":"#0d7770","WEAK"],[0,30,LT?"#0e8c80":"#0b4945","OVERSOLD"]];
   for(const[a,b,color,label]of bands){const y0=sy(b/100),y1=sy(a/100),va=Math.max(T,y0),vb=Math.min(T+ih,y1);out+='<rect x="'+L+'" y="'+y0.toFixed(1)+'" width="'+iw+'" height="'+(y1-y0).toFixed(1)+'" fill="'+color+'" opacity=".19"/>';if(vb-va>16)out+='<text x="'+(W-R-8)+'" y="'+((va+vb)/2+4).toFixed(1)+'" text-anchor="end" class="plot-zone" fill="'+color+'">'+label+"</text>";}
   const ys=niceStep(vh*100,8);
   for(let v=Math.ceil(view.y0*100/ys-1e-9)*ys;v<=view.y1*100+1e-9;v+=ys){const y=sy(v/100).toFixed(1);out+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+y+'" y2="'+y+'" stroke="'+GRID+'" stroke-opacity=".48"/>';axisOut+='<text x="8" y="'+(+y+4)+'" class="plot-label">'+(+v.toFixed(1))+"</text>";}
@@ -121,7 +121,7 @@ function renderPlot(){
   /* greedy collision-free labelling: selected, extreme-RSI and most liquid coins get names first */
   const pri=p=>(p.c.symbol===selected?-1e9:0)+((p.v>=80||p.v<=25)?-1e6:0)+(rankMap.get(p.c.symbol)||9999),boxes=avgVisible?[{x1:W-R-150,x2:W-R-4,y1:ay-20,y2:ay+2}]:[],labeled=new Set(),maxLabels=dense?95:220;/* keep the Average RSI caption clear */
   for(const p of [...pts].sort((a,b)=>pri(a)-pri(b))){if(labeled.size>=maxLabels)break;const w=p.c.base.length*6.2+6,bx={x1:p.x-w/2,x2:p.x+w/2,y1:p.y-21,y2:p.y-6};if(bx.x2>W-4||bx.x1<L-4||bx.y1<2)continue;if(boxes.some(b=>bx.x1<b.x2&&bx.x2>b.x1&&bx.y1<b.y2&&bx.y2>b.y1))continue;boxes.push(bx);labeled.add(p.c.symbol);}
-  const color=v=>{const z=zone(v);return z==="overbought"?"#ff4568":z==="strong"?"#f2a23b":z==="weak"||z==="oversold"?"#25c4b7":LT?"#8493a8":"#a3afbf";};
+  const color=v=>{const z=zone(v);return z==="overbought"?"#ff4568":z==="strong"?"#c47dff":z==="weak"||z==="oversold"?"#25c4b7":LT?"#8493a8":"#a3afbf";};
   const gold=sym=>window.NvxGolden&&NvxGolden.has(sym),dot=(p,pulse)=>{const c=p.c,r=c.symbol===selected?8:dense?3.6:5.5;return '<circle class="plot-dot'+(pulse?" pulse":"")+'"'+(window.freshSymbols&&freshSymbols.has(c.symbol)?' stroke="#ffd447" stroke-width="2.2"':"")+' cx="'+p.x.toFixed(1)+'" cy="'+p.y.toFixed(1)+'" r="'+r+'" fill="'+color(p.v)+'"/>';};
   const lab=pts.filter(p=>labeled.has(p.c.symbol));
   if(dense)for(const p of pts)if(!labeled.has(p.c.symbol))out+=dot(p,false);

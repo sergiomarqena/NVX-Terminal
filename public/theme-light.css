@@ -117,7 +117,7 @@ html[data-theme="light"] .hc-rows b.neg{color:#eb0023}
 html[data-theme="light"] .hc-chip{background:#e2e5eb;color:#121822}
 html[data-theme="light"] .hc-chip.cur{outline:2px solid #717d8c}
 html[data-theme="light"] .hc-rsi.z-overbought{color:#e8002c}
-html[data-theme="light"] .hc-rsi.z-strong{color:#ab6407}
+html[data-theme="light"] .hc-rsi.z-strong{color:#a436ff}
 html[data-theme="light"] .hc-rsi.z-weak,html[data-theme="light"] .hc-rsi.z-oversold{color:#158279}
 html[data-theme="light"] .hc-rsi.z-neutral{color:#3c4653}
 html[data-theme="light"] .hc-gold{color:#9f6d00}

@@ -9,7 +9,7 @@
 const $=id=>document.getElementById(id);
 const view=$("hd-view"),btn=$("hd");if(!view||!btn)return;
 const bgC=$("hd-bg"),cv=$("hd-cv"),ctx=cv.getContext("2d"),card=$("hd-card");
-const ZC={overbought:[255,69,104],strong:[255,164,50],neutral:[196,208,228],weak:[48,200,186],oversold:[30,236,200],loading:[120,130,150]};
+const ZC={overbought:[255,69,104],strong:[196,125,255],neutral:[196,208,228],weak:[48,200,186],oversold:[30,236,200],loading:[120,130,150]};
 const GOLD=[255,200,70],TAU=Math.PI*2,GA=2.39996323;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const reduce=matchMedia("(prefers-reduced-motion: reduce)");
@@ -96,7 +96,7 @@ function pos(n,T){
 }
 function frame(t){
   raf=0;if(!open)return;
-  const zl=$("hd-zl");if(zl){const s=Z!==1||PX||PY?"ZOOM "+Z.toFixed(1)+"× · double-click to reset":"scroll = zoom · drag = move";if(zl.textContent!==s)zl.textContent=s;}
+  const zl=$("hd-zl");if(zl){const s=Z!==1||PX||PY?"ZOOM "+Z.toFixed(1)+"× · double-click to reset":"scroll = zoom · drag = move (core stays centred)";if(zl.textContent!==s)zl.textContent=s;}
   const now=performance.now(),dtS=lastNow?Math.min(.1,(now-lastNow)/1000):0;lastNow=now;Tspin+=dtS/Math.max(1,Z*Z*.6);const T=Tspin,fx=window.NvxFx,col=fx?fx.rgb():[38,226,190],boost=fx?fx.boost():1,rgb=col.join(",");
   build(now);hud(now);
   ctx.clearRect(0,0,W,H);
@@ -169,14 +169,16 @@ card.onclick=e=>{const b=e.target.closest("[data-open]");if(b&&typeof openDetail
 function pt(e){const r=cv.getBoundingClientRect();mx=e.clientX-r.left;my=e.clientY-r.top;}
 /* zoom keeps the point under the cursor fixed; drag pans; two fingers pinch; double-click resets */
 const clampZ=z=>Math.max(.5,Math.min(16,z));
-function zoomAt(px,py,nz){nz=clampZ(nz);const k=nz/Z;PX=px-cx-(px-cx-PX)*k;PY=py-cy-(py-cy-PY)*k;Z=nz;}
+/* the core stays locked at the centre: zoom is about the centre, and the view can only be dragged as far as the zoom needs (none at 1×) */
+function clampPan(){const lim=R1*Math.max(0,Z-1)*.9,d=Math.hypot(PX,PY);if(d>lim){const k=d?lim/d:0;PX*=k;PY*=k;}}
+function zoomAt(px,py,nz){nz=clampZ(nz);const k=nz/Z;PX*=k;PY*=k;Z=nz;clampPan();}
 const ptrs=new Map();let pinch0=0,z0=1,dragFrom=null;
 cv.addEventListener("wheel",e=>{e.preventDefault();pt(e);zoomAt(mx,my,Z*Math.exp(-Math.max(-300,Math.min(300,e.deltaY))*.0011));},{passive:false});
 cv.addEventListener("pointermove",e=>{
   pt(e);if(e.pointerType==="mouse"&&!dragFrom)pinned=null;
   if(ptrs.has(e.pointerId))ptrs.set(e.pointerId,[e.clientX,e.clientY]);
   if(ptrs.size===2){const[a,b]=[...ptrs.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(!pinch0){pinch0=d;z0=Z;}else{const r=cv.getBoundingClientRect();zoomAt((a[0]+b[0])/2-r.left,(a[1]+b[1])/2-r.top,z0*d/pinch0);}dragged=true;return;}
-  if(dragFrom&&ptrs.size===1){const dx=e.clientX-dragFrom[0],dy=e.clientY-dragFrom[1];if(dragged||Math.hypot(dx,dy)>5){dragged=true;PX=dragFrom[2]+dx;PY=dragFrom[3]+dy;cv.style.cursor="grabbing";}}
+  if(dragFrom&&ptrs.size===1){const dx=e.clientX-dragFrom[0],dy=e.clientY-dragFrom[1];if(dragged||Math.hypot(dx,dy)>5){dragged=true;PX=dragFrom[2]+dx;PY=dragFrom[3]+dy;clampPan();cv.style.cursor="grabbing";}}
 });
 cv.addEventListener("pointerleave",e=>{if(e.pointerType==="mouse"&&!dragFrom){mx=my=-999;}});
 cv.addEventListener("pointerdown",e=>{pt(e);ptrs.set(e.pointerId,[e.clientX,e.clientY]);try{cv.setPointerCapture(e.pointerId);}catch{}if(ptrs.size===1){dragFrom=[e.clientX,e.clientY,PX,PY];dragged=false;}else{dragFrom=null;pinch0=0;}});

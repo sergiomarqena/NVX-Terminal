@@ -24,7 +24,7 @@ body.hd-on{overflow:hidden}
 .hd-ch{display:flex;justify-content:space-between;align-items:baseline}.hd-ch b{font-size:16px;color:#fff}.hd-ch i{font-style:normal;font-weight:700;font-size:15px}
 .hd-card small{color:#8ea0bb}
 .hd-rows{display:grid;gap:3px;margin:8px 0}.hd-rows div{display:flex;justify-content:space-between}.hd-rows span{color:#8ea0bb}
-.hd-card .up,.hd-card .z-oversold,.hd-card .z-weak{color:#25e0b8}.hd-card .dn,.hd-card .z-overbought{color:#ff5d7a}.hd-card .z-strong{color:#ffa432}
+.hd-card .up,.hd-card .z-oversold,.hd-card .z-weak{color:#25e0b8}.hd-card .dn,.hd-card .z-overbought{color:#ff5d7a}.hd-card .z-strong{color:#c47dff}
 .hd-chips{display:flex;gap:4px;margin-bottom:8px}.hd-chips span{flex:1;text-align:center;border:1px solid rgba(255,255,255,.14);border-radius:5px;padding:3px 0}.hd-chips small{display:block;font-size:9px}.hd-chips b{font-size:12px}.hd-chips .cur{border-color:var(--hd)}
 .hd-open{width:100%;padding:6px;border-radius:6px;border:1px solid var(--hd);background:transparent;color:var(--hd);font:inherit;cursor:pointer}.hd-open:hover{background:var(--hd);color:#001}
 @media(max-width:650px){.hd-top{padding:16px 14px 0;flex-wrap:wrap}.hd-mood{order:3;width:100%}.hd-legend{left:14px;max-width:92vw}}
