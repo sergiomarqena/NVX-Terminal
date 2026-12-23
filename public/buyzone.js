@@ -392,7 +392,7 @@ $("gz-lab-reset").onclick=async()=>{if(!confirm("Forget everything the Pump Lab 
 
 /* ---------- daily gainers scorecard ---------- */
 let GN=null,gnDay=0;
-const VERD={early:["EARLY","up","caught before most of the move"],mid:["MID","nu","caught after part of the move"],late:["LATE","dn","coin had already moved a lot, or little was left"],held:["HELD BACK","nu","alert fired but the quality gate held it back (not sent to Telegram/Golden)"],missed:["MISSED","dn","no alert fired on it"]};
+const VERD={early:["EARLY","up","caught before most of the move"],mid:["MID","nu","caught after part of the move"],late:["LATE","dn","coin had already moved a lot, or little was left"],prior:["EARLIER","up","alert fired on an earlier day (the coin was already in your Golden list before this day started)"],held:["HELD BACK","nu","alert fired but the quality gate held it back (not sent to Telegram/Golden)"],missed:["MISSED","dn","no alert fired on it"]};
 function renderGainers(){
   const out=$("gz-gn-out");if(!out||!GN)return;
   if(!GN.days.length){out.innerHTML='<p class="g-empty">No data yet. The scorecard fills as the market moves: every coin up 5%+ today is recorded.</p>';$("gz-gn-days").innerHTML="";return;}

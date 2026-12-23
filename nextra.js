@@ -15,10 +15,10 @@ const MIN=60000,HOUR=3600000,DEC=16,TRACK=2700,VER=3;
 const DEF={v:VER,enabled:false,telegram:true,tgClose:true,auto:true,maxPerHour:20,pollMs:2000,long:true,short:true,majors:true,majorScale:.4,
   minVol:1e6,minMove:.8,minZ:4,minVolx:2.5,maxPre:1.2,minCont:.1,maxPull:.3,maxCoil:2,minMtf:2,minTier:1,
   tp:10,sl:1.2,fadeArm:1.5,fadeFrac:.35,stallSec:480,maxHoldMin:45,cooldownMin:30,maxOpen:3,maxPerMin:2,cost:.1,
-  mode:"ob",obSyms:["BTC","ETH","SOL","BNB","XRP","DOGE","XAUT"],obTf:"1h",obFresh:true,obRetest:true,obSweep:true,obMajorOnly:false,obTrend:true,obMinRR:1.5,obMaxRR:4,obHold:48,obCooldownH:3,obMaxOpen:4};
+  mode:"ob",obSyms:["BTC","ETH","SOL","BNB","XRP","DOGE","XAU"],obTf:"1h",obFresh:true,obRetest:true,obSweep:true,obMajorOnly:false,obTrend:true,obMinRR:1.5,obMaxRR:4,obHold:48,obCooldownH:3,obMaxOpen:4,obGate:true};
 const RANGE={pollMs:[1000,10000],minVol:[0,1e10],minMove:[.1,20],minZ:[1,30],minVolx:[1,50],maxPre:[0,20],minCont:[-3,5],maxPull:[0,5],maxCoil:[.2,20],minMtf:[0,3],minTier:[0,3],majorScale:[.1,1],tp:[.1,50],sl:[.1,20],fadeArm:[.05,20],fadeFrac:[.05,1],
   stallSec:[60,3600],maxHoldMin:[1,240],cooldownMin:[1,240],maxOpen:[1,10],maxPerMin:[1,20],maxPerHour:[0,500],cost:[0,1],obMinRR:[1,5],obMaxRR:[1.5,10],obHold:[4,200],obCooldownH:[0,48],obMaxOpen:[1,10]};
-const BOOL=["enabled","telegram","tgClose","auto","long","short","majors","obFresh","obRetest","obSweep","obMajorOnly","obTrend"];
+const BOOL=["enabled","telegram","tgClose","auto","long","short","majors","obFresh","obRetest","obSweep","obMajorOnly","obTrend","obGate"];
 const KEEP=["enabled","telegram","tgClose","long","short","majors","maxPerHour","pollMs"];
 const OB_TF=["15m","1h","4h"];
 const MAJORS=new Set(["BTC","ETH"]);
@@ -217,7 +217,7 @@ export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autost
 
 
   /* ============ ORDER-BLOCK MODE (default): trades from 1h order blocks, sweeps and 4h structure on the big coins ============ */
-  const ob={ctx:new Map(),scanning:false,lastScan:0,err:"",btRunning:false,cool:new Map(),note:""};
+  const ob={skipped:[],ctx:new Map(),scanning:false,lastScan:0,err:"",btRunning:false,cool:new Map(),note:""};
   const obOpts=S=>({...OB_DEF,tf:S.obTf,fresh:S.obFresh,retest:S.obRetest,sweep:S.obSweep,majorOnly:S.obMajorOnly,trend:S.obTrend,minRR:S.obMinRR,maxRR:S.obMaxRR,holdBars:S.obHold});
   const obClosedOnly=(c,ms)=>{const now=Date.now();return c.length&&c[c.length-1][0]+ms>now?c.slice(0,-1):c;};
   async function obLoad(base,S,big=false){
@@ -230,6 +230,7 @@ export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autost
     const dir=sg.dir,entry=live,risk=Math.abs(entry-sg.stop);
     const rr=Math.abs(sg.tp-entry)/risk;
     if(!(risk>0)||(dir>0?live<=sg.stop:live>=sg.stop)||rr<S.obMinRR*.9)return null;
+    if(Math.abs(live-sg.entry)>.25*sg.risk||risk/entry*100<Math.max(.25,S.cost*4))return null;      // price already ran from the signal candle, or the stop would be so tight that costs eat it
     const tr={raw:base,id:base+"|"+sg.t+"|"+dir,sym:base+"USDT",base:LBL(base),side:dir>0?"LONG":"SHORT",t0:t,entry,tp:r3(pctOf(sg.tp,entry)),sl:r3(pctOf(sg.stop,entry)),stopPx:sg.stop,tpPx:sg.tp,rr:r2(rr),
       mfe:0,mae:0,gross:0,net:-S.cost,last:live,seen:t,mode:"ob",kind:sg.kind,major:!!sg.major,setup:sg.tags.join(" · "),tf:S.obTf,zone:sg.zone,bias:sg.bias,be:false,strength:null,f:{}};
     db.open.unshift(tr);db.ob.seen.push(tr.id);if(db.ob.seen.length>80)db.ob.seen.shift();st.signals++;save();
@@ -258,22 +259,45 @@ export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autost
       if(t-tr.t0>=S.obHold*tfMs(S.obTf))obClose(tr,"TIME",p,t,S);
     }
   }
+  /* the backtest of the last ~80 days decides what is allowed right now: a side, a coin or a setup type that is clearly losing on its own recent candles is paused,
+     and it comes back by itself when a later backtest (every 6 h) turns positive. Not enough trades = no verdict. */
+  function obGateWhy(base,sg){
+    const S=db.settings,b=db.ob.bt;if(!S.obGate||!b||b.tf!==S.obTf)return "";
+    const side=b.by&&b.by[sg.dir>0?"LONG":"SHORT"];
+    if(side&&side.n>=30&&side.avgR<0)return (sg.dir>0?"BUY":"SELL")+" side paused: backtest "+side.avgR+"R over "+side.n+" trades";
+    const p=(b.per||[]).find(x=>x.base===base);
+    if(p&&p.n>=25&&p.avgR<-0.1)return LBL(base)+" paused: backtest "+p.avgR+"R over "+p.n+" trades";
+    const k=b.by&&b.by[sg.kind];
+    if(k&&k.n>=25&&k.avgR<-0.1)return sg.kind+" setups paused: backtest "+k.avgR+"R over "+k.n+" trades";
+    return "";
+  }
+  function obGateInfo(){
+    const S=db.settings,b=db.ob.bt;if(!S.obGate||!b)return{on:!!S.obGate,paused:[]};const out=[];
+    for(const[k,l]of[["LONG","BUY side"],["SHORT","SELL side"]]){const a=b.by&&b.by[k];if(a&&a.n>=30&&a.avgR<0)out.push(l+" ("+a.avgR+"R)");}
+    for(const p of b.per||[])if(p.n>=25&&p.avgR<-0.1)out.push(LBL(p.base)+" ("+p.avgR+"R)");
+    for(const k of["FRESH","RETESTED","SWEEP","SWEEP+OB"]){const a=b.by&&b.by[k];if(a&&a.n>=25&&a.avgR<-0.1)out.push(k+" ("+a.avgR+"R)");}
+    return{on:true,paused:out,skipped:ob.skipped.slice(0,5)};
+  }
   async function obScan(){
     const S=db.settings;if(!feed||S.mode!=="ob"||!S.enabled||ob.scanning)return;
     ob.scanning=true;const o=obOpts(S),errs=[];
     try{
+      const ms=tfMs(S.obTf);
       for(const base of S.obSyms){
         try{
+          /* the candles only change when a bar closes: look again about then, not every minute (saves the small server's CPU) */
+          const e0=ob.ctx.get(base);if(e0&&Date.now()<e0.nextAt)continue;
           const{c,c4}=await obLoad(base,S);if(c.length<150){errs.push(base+": only "+c.length+" candles");continue;}
-          const X=context(c,c4,o);ob.ctx.set(base,{X,at:Date.now(),px:feed.price(base)});
+          const X=context(c,c4,o);const lastT=c[c.length-1][0];ob.ctx.set(base,{X,at:Date.now(),px:feed.price(base),nextAt:lastT+ms+ms+4000,barT:lastT});
           const i=c.length-1,t=Date.now();
           if(db.open.some(x=>(x.raw||x.base)===base&&x.mode==="ob")||db.open.filter(x=>x.mode==="ob").length>=S.obMaxOpen)continue;
           if(t-(ob.cool.get(base)||0)<S.obCooldownH*HOUR)continue;
-          const ss=setupsAt(X,i,o).filter(x=>(x.dir>0?S.long:S.short));
+          const all=setupsAt(X,i,o).filter(x=>(x.dir>0?S.long:S.short));
+          const ss=all.filter(x=>{const g=obGateWhy(base,x);if(g){ob.skipped.unshift({t,base:LBL(base),why:g});ob.skipped.length=Math.min(ob.skipped.length,20);}return !g;});
           if(!ss.length)continue;ss.sort((x,y)=>(y.major-x.major)||(y.rr-x.rr));const sg=ss[0];
           const id=base+"|"+sg.t+"|"+sg.dir;if(db.ob.seen.includes(id))continue;
           const live=feed.price(base)||sg.entry;
-          if(Math.abs(live-sg.entry)>.5*sg.risk){db.ob.seen.push(id);continue;}      // already ran away from the signal candle
+          if(Math.abs(live-sg.entry)>.25*sg.risk){db.ob.seen.push(id);continue;}      // already ran away from the signal candle
           obOpen(base,sg,live,S,t);
         }catch(e){errs.push(base+": "+String(e.message||e).slice(0,60));if(!/backing off/.test(String(e.message)))logErr(e);}
       }
@@ -388,7 +412,7 @@ export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autost
     const S=db.settings,day=Date.now()-24*HOUR,now=Date.now(),M=S.mode==="ob"?"ob":"scalp",CL=db.closed.filter(x=>modeOf(x)===M),c24=CL.filter(x=>x.t1>=day),OP=db.open.filter(x=>modeOf(x)===M);
     return{settings:S,serverTime:now,mode:M,open:OP.map(x=>({id:x.id,sym:x.sym,base:x.base,side:x.side,t0:x.t0,entry:x.entry,now:x.last,gross:r3(x.gross),net:r3(x.net),mfe:r3(x.mfe),mae:r3(x.mae),tp:x.tp,sl:x.sl,strength:x.strength,f:x.f||{},maxHold:x.mode==="ob"?Math.round(S.obHold*tfMs(x.tf||S.obTf)/1000):S.maxHoldMin*60,setup:x.setup,kind:x.kind,major:x.major,rr:x.rr,stopPx:x.stopPx,tpPx:x.tpPx,be:x.be,tf:x.tf})),
       lastClosed:CL[0]||null,stats:{day:stat(c24),all:stat(CL),long:stat(CL.filter(x=>x.side==="LONG")),short:stat(CL.filter(x=>x.side==="SHORT"))},
-      ob:M==="ob"?{syms:S.obSyms,watch:obWatch(),bt:db.ob.bt,btRunning:ob.btRunning,err:ob.err,lastScan:ob.lastScan,scanning:ob.scanning,live:stat2(CL)}:null,
+      ob:M==="ob"?{syms:S.obSyms,watch:obWatch(),bt:db.ob.bt,btRunning:ob.btRunning,err:ob.err,lastScan:ob.lastScan,scanning:ob.scanning,gate:obGateInfo(),live:stat2(CL)}:null,
       watch:[...cands.values()].filter(c=>!c.d).slice(0,4).map(c=>({base:c.base,side:c.dir>0?"LONG":"SHORT",age:Math.round((now-c.t0)/1000),dec:DEC})),
       learn:{tracked:cdb.done.length,total:cdb.total,active:cands.size,need:100,rejected:st.rejected,recent:rej,tuning,tune:cdb.tune,lastApply:cdb.lastApply},
       status:{...st,error:st.error,watching:bufs.size,since:st.lastPoll?Math.round((now-st.lastPoll)/1000):null}};
@@ -402,7 +426,7 @@ export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autost
     catch(e){st.error=String(e&&e.message||e).slice(0,140);if(!/backing off/.test(st.error))logErr(e);}
     busy=false;
   }
-  function loop(){clearTimeout(timer);timer=null;if(!db.settings.enabled){st.running=false;return;}st.running=true;timer=setTimeout(async()=>{await poll();loop();},db.settings.pollMs);}
+  function loop(){clearTimeout(timer);timer=null;if(!db.settings.enabled){st.running=false;return;}st.running=true;timer=setTimeout(async()=>{await poll();loop();},db.settings.mode==="ob"?Math.max(5000,db.settings.pollMs):db.settings.pollMs);}
 
   app.get("/api/nextra",(_q,res)=>res.json(view()));
   app.get("/api/nextra/history",(req,res)=>{const n=Math.min(500,Math.max(1,+req.query.limit||100));res.json({mode:db.settings.mode==='ob'?'ob':'scalp',closed:db.closed.filter(x=>modeOf(x)===(db.settings.mode==='ob'?'ob':'scalp')).slice(0,n),stats:view().stats,insights:insights()});});

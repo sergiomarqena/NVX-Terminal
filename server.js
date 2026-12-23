@@ -357,7 +357,7 @@ const nxCtx=sym=>{const c=state.coins.get(sym);if(!c||!c.frames)return null;let 
   return{up,dn,tier:setups.tierOf(sym)};};
 /* NEXTRA order-block feed: majors and gold (tokenised gold is a tradfi-tagged contract, so it is kept out of the screener lists but is read here) */
 const obRaw=new Map();
-const OB_ALIAS={XAUUSDT:["XAUT","XAU","GOLD"],XAUUSD:["XAUT","XAU","GOLD"],XAUT:["XAUT","XAU","GOLD"],XAU:["XAUT","XAU","GOLD"],GOLD:["XAUT","XAU","GOLD"]};
+const GOLDS=["XAU","XAUT","GOLD"];const OB_ALIAS={XAUUSDT:GOLDS,XAUUSD:GOLDS,XAUT:GOLDS,XAU:GOLDS,GOLD:GOLDS};
 function obContract(base){const b=String(base||"").toUpperCase().replace(/_?USDT$/,"")||"";for(const x of OB_ALIAS[b]||OB_ALIAS[String(base).toUpperCase()]||[b]){const k=x+"_USDT";if(contractInfo.has(k))return k;}return null;}
 const obFeed={contract:obContract,
   candles:async(base,tf,limit)=>{const k=obContract(base);if(!k)throw new Error("no MEXC futures contract found for "+base);return await fkline(k,tf,limit);},

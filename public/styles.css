@@ -364,3 +364,6 @@ body.tab-chart .subbar,body.tab-chart #scr-main{display:none}
 /* chart: countdown tag under the last price, and the glow layer of the Full black preset */
 .tv-cdl{position:absolute;right:0;z-index:6;display:none;box-sizing:border-box;padding:2px 0;text-align:center;font:600 11px/14px Inter,system-ui,sans-serif;color:#000;pointer-events:none;border-radius:0 0 3px 3px;letter-spacing:.02em}
 .tv-glow{position:absolute;z-index:4;pointer-events:none;mix-blend-mode:screen}
+
+/* table headers and the Golden tab bar stay opaque so rows scrolled underneath never show through */
+th,.gz-table thead th{background:#121720!important}.gz-tabs{background:rgba(8,10,14,.97)!important}

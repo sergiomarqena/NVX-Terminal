@@ -27,14 +27,14 @@ export function createGainers({app,coins,alerts,logErr}){
       const d=db.days[key],start=d.start,end=start+DAY,rows=[];
       const top=Object.entries(d.coins).sort((a,b)=>b[1].pk-a[1].pk).slice(0,25);
       for(const[sym,r]of top){
-        const hs=alerts.hitsOf(sym).filter(h=>h.t>=start-6*3600000&&h.t<=end).sort((a,b)=>a.t-b.t),first=hs[0]||null;
+        const hs=alerts.hitsOf(sym).filter(h=>h.t>=start-72*3600000&&h.t<=end).sort((a,b)=>a.t-b.t),first=hs[0]||null,prior=!!first&&first.t<start-6*3600000;
         let verdict="missed",done=null,left=null;
         if(first){done=Math.round((first.p/r.op-1)*1000)/10;left=Math.round((r.pkPx/first.p-1)*1000)/10;
-          verdict=hs.every(h=>h.held)?"held":done<=8&&left>=5?"early":left<5?"late":done<=20?"mid":"late";}
+          verdict=hs.every(h=>h.held)?"held":prior?"prior":done<=8&&left>=5?"early":left<5?"late":done<=20?"mid":"late";}
         rows.push({symbol:sym,base:r.base,peak:r.pk,peakAt:r.pkAt,verdict,first:first?{t:first.t,p:first.p,rule:first.rule||"",held:!!first.held}:null,alerts:hs.length,done,left});
       }
-      const n=rows.length,caught=rows.filter(r=>r.verdict!=="missed").length,early=rows.filter(r=>r.verdict==="early").length,sent=rows.filter(r=>r.verdict!=="missed"&&r.verdict!=="held").length;
-      days.push({key,start,end,label:label(start)+" → "+label(end),current:+key===cur,total:n,caught,early,sent,rows});
+      const n=rows.length,caught=rows.filter(r=>r.verdict!=="missed").length,early=rows.filter(r=>r.verdict==="early").length,sent=rows.filter(r=>r.verdict!=="missed"&&r.verdict!=="held").length,prior=rows.filter(r=>r.verdict==="prior").length;
+      days.push({key,start,end,label:label(start)+" → "+label(end),current:+key===cur,total:n,caught,early,sent,prior,rows});
     }
     return{now,days,resetNote:"The day resets at 9 PM Pakistan time (00:00 UTC+8), like MEXC's gainers list"};
   }
