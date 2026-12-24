@@ -10,7 +10,7 @@
    OLDER 65 % and reports it on the NEWER 35 % it never saw ("proven" only if that unseen part is clearly profitable and better than the current settings).
    Off by default. Settings are changed with the PIN. A decision aid, not financial advice. */
 import fs from "node:fs";
-import {context,setupsAt,simulate,summarise,OB_DEF,tfMs,HTF} from "./ob.js";
+import {context,setupsAt,simulate,summarise,sweepAt,OB_DEF,tfMs,HTF} from "./ob.js";
 const MIN=60000,HOUR=3600000,DEC=16,TRACK=2700,VER=3;
 const DEF={v:VER,enabled:false,telegram:true,tgClose:true,auto:true,maxPerHour:20,pollMs:2000,long:true,short:true,majors:true,majorScale:.4,
   minVol:1e6,minMove:.8,minZ:4,minVolx:2.5,maxPre:1.2,minCont:.1,maxPull:.3,maxCoil:2,minMtf:2,minTier:1,
@@ -330,6 +330,32 @@ export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autost
     }
     return out;
   }
+
+  /* the picture for the Chart tab: zones, sweeps, what the rules would have traded and where the next signal could come from (NEXTRA coins only) */
+  const GOLDRE=/^(XAU|XAUT|GOLD)$/,CH_TF=["15m","1h","4h","1d"],obChartCache=new Map();
+  function obPick(sym){const b=String(sym||"").toUpperCase().replace(/_?USDT$/,"");return db.settings.obSyms.find(x=>x===b||(GOLDRE.test(x)&&GOLDRE.test(b)))||null;}
+  async function obChart(raw,tf){
+    const S=db.settings,key=raw+"|"+tf,hit=obChartCache.get(key);
+    if(hit&&Date.now()-hit.at<45000)return hit.p;
+    const p=(async()=>{
+      const o={...obOpts(S),tf},ms=tfMs(tf),h=HTF[tf];
+      const [a,b]=await Promise.all([feed.candles(raw,tf,1000),feed.candles(raw,h,400)]);
+      const c=obClosedOnly(a,ms),c4=obClosedOnly(b,tfMs(h));if(c.length<120)throw new Error("not enough candles yet");
+      const X=context(c,c4,o),i=c.length-1,px=feed.price(raw)||c[i][4],T=k=>Math.round(c[Math.min(k,i)][0]/1000);
+      const alive=z=>z.brokenAt==null&&z.j<=i&&i-z.j<=o.maxAge;
+      const zinfo=z=>{const held=z.clusters.filter(q=>q.heldAt!=null).length;return{dir:z.dir,lo:z.lo,hi:z.hi,t0:T(z.ob),t1:z.brokenAt!=null?T(z.brokenAt):null,major:!!z.major,tests:z.clusters.length,held,state:z.brokenAt!=null?"broken":z.clusters.length?"tested":"fresh"};};
+      const live=X.zones.filter(alive).map(zinfo).sort((p,q)=>Math.abs((p.lo+p.hi)/2-px)-Math.abs((q.lo+q.hi)/2-px)).slice(0,16);
+      const gone=X.zones.filter(z=>z.brokenAt!=null&&i-z.brokenAt<=120&&i-z.j<=o.maxAge).map(zinfo).slice(-6);
+      const sweeps=[];for(let k=Math.max(40,i-300);k<=i;k++)for(const d of[1,-1]){const w=sweepAt(c,X.atr,X.P,k,d,o);if(w)sweeps.push({t:T(k),dir:d,level:w.level,eq:!!w.eq});}
+      const trades=simulate(X,o,S.cost,Math.max(60,i-400)).map(x=>({t:T(x.i),dir:x.dir,kind:x.kind,tags:x.tags,major:x.major,entry:x.entry,stop:x.stop,tp:x.tp,rr:Math.round(x.rr*10)/10,exit:x.exit,why:x.why,r:Math.round(x.r*100)/100,t1:T(x.i+x.bars)}));
+      const pending=setupsAt(X,i,o).map(x=>({t:T(x.i),dir:x.dir,kind:x.kind,tags:x.tags,major:x.major,entry:x.entry,stop:x.stop,tp:x.tp,rr:Math.round(x.rr*10)/10}));
+      const near=d=>{const q=live.filter(z=>z.dir===d&&(d>0?z.hi<=px*1.002:z.lo>=px*.998)).sort((p,r)=>(d>0?px-p.hi:p.lo-px)-(d>0?px-r.hi:r.lo-px))[0];return q?{...q,dist:Math.round((d>0?px-q.hi:q.lo-px)/px*1000)/10}:null;};
+      return{base:LBL(raw),tf,price:px,bias:X.bias?X.bias[X.bias.length-1]:0,zones:live.concat(gone),sweeps,trades,pending,next:{buy:near(1),sell:near(-1)},at:Date.now()};
+    })();
+    obChartCache.set(key,{at:Date.now(),p});if(obChartCache.size>24)obChartCache.delete(obChartCache.keys().next().value);
+    p.catch(()=>{if(obChartCache.get(key)&&obChartCache.get(key).p===p)obChartCache.delete(key);});
+    return p;
+  }
   let obTimer=null,obBtTimer=null;
   function obStart(){
     clearInterval(obTimer);clearInterval(obBtTimer);obTimer=null;obBtTimer=null;
@@ -436,6 +462,12 @@ export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autost
   app.post("/api/nextra/tune/apply",alerts.auth,(_q,res)=>{const b=cdb.tune&&cdb.tune.best;if(!b)return res.status(400).json({error:"No learned setting to apply yet"});applySet(b.set,false);loop();res.json(view());});
   app.delete("/api/nextra/learn",alerts.auth,(_q,res)=>{cdb={done:[],tune:null,lastApply:0,total:0};cands.clear();newSince=0;cdirty=true;cflush();res.json(view());});
   app.post("/api/nextra/ob/backtest",alerts.auth,async(_q,res)=>{try{await obBacktest();res.json(view());}catch(e){res.status(500).json({error:e.message});}});
+  app.get("/api/nextra/ob/chart",async(req,res)=>{
+    const tf=String(req.query.tf||"1h"),raw=obPick(req.query.sym);
+    if(!CH_TF.includes(tf))return res.status(400).json({error:"NEXTRA order blocks work on the 15m, 1h, 4h and 1d charts",tfs:CH_TF});
+    if(!raw)return res.status(404).json({error:"NEXTRA order blocks are only drawn for its own coins",syms:db.settings.obSyms.map(LBL)});
+    try{res.json(await obChart(raw,tf));}catch(e){res.status(502).json({error:String(e.message||e).slice(0,120)});}
+  });
   app.get("/api/nextra/ob",(req,res)=>{const b=String(req.query.sym||"").toUpperCase().replace(/USDT$/,""),e=ob.ctx.get(b);if(!e)return res.status(404).json({error:"not scanned yet"});const{X}=e,i=X.c.length-1;res.json({base:b,tf:db.settings.obTf,zones:X.zones.filter(z=>z.j<i&&(z.brokenAt==null||z.brokenAt>i)&&i-z.j<=OB_DEF.maxAge).map(z=>({dir:z.dir,lo:z.lo,hi:z.hi,t:X.c[z.j][0],major:!!z.major,tests:z.clusters.length}))});});
   let tuneTimer=null;
   if(autostart){loop();obStart();tuneTimer=setInterval(()=>{if(db.settings.enabled&&cdb.done.length>=100&&Date.now()-lastTune>25*MIN&&newSince>=20)tune(false);},5*MIN);tuneTimer.unref&&tuneTimer.unref();}

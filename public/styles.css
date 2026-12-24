@@ -367,3 +367,5 @@ body.tab-chart .subbar,body.tab-chart #scr-main{display:none}
 
 /* table headers and the Golden tab bar stay opaque so rows scrolled underneath never show through */
 th,.gz-table thead th{background:#121720!important}.gz-tabs{background:rgba(8,10,14,.97)!important}
+
+.tv-ob{position:absolute;z-index:5;pointer-events:none}

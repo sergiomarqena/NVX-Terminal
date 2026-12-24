@@ -21,7 +21,7 @@ const PRESETS={
 };
 const SITE={dark:PRESETS.night,glass:{...PRESETS.night,name:"Site",bg:"#0a1220",grid:"#16233b",text:"#a7b8d2",border:"#28395a"},light:{...PRESETS.tvlight,name:"Site"}};
 const COLKEYS=[["bg","Background"],["grid","Grid"],["text","Text"],["up","Up candle"],["down","Down candle"],["cross","Crosshair"],["ma","Volume MA"],["rsi","RSI line"]];
-const DEF={sym:"BTCUSDT",iv:"15m",type:"candles",preset:"night",over:{},gridV:true,gridH:true,wm:true,fs:11,volOn:true,volOp:30,maOn:true,maLen:20,rsiOn:true,rsiLen:14,rsiHi:70,rsiLo:30,rsiH:150,marks:true,scale:0,magnet:false,utc:false,wl:true,wlTab:"gold",draw:{},dcol:"#ffd75e"};
+const DEF={sym:"BTCUSDT",iv:"15m",type:"candles",preset:"night",over:{},gridV:true,gridH:true,wm:true,fs:11,volOn:true,volOp:30,maOn:true,maLen:20,rsiOn:true,rsiLen:14,rsiHi:70,rsiLo:30,rsiH:150,marks:true,scale:0,magnet:false,utc:false,wl:true,wlTab:"gold",draw:{},dcol:"#ffd75e",nxOb:false,nxZ:true,nxS:true,nxG:true};
 let P={...DEF};
 try{const s=JSON.parse(localStorage.getItem("nvx-tv")||"null");if(s&&typeof s==="object")P={...DEF,...s,over:{...(s.over||{})},draw:{...(s.draw||{})}};}catch{}
 const save=()=>{try{localStorage.setItem("nvx-tv",JSON.stringify(P));}catch{}};
@@ -158,7 +158,7 @@ async function load(full){
     }else cs.forEach((c,i)=>{if(c.time>=lastTime){
       if(i===cs.length-1)glide(md[i],vd[i]);else{main.update(md[i]);vSeries.update(vd[i]);}
       mSeries.update(ma[i]);if(rSeries)rSeries.update(rs[i]);}});
-    lastTime=cs.at(-1).time;msg("");legend(null);head();loadHits(full);
+    lastTime=cs.at(-1).time;msg("");legend(null);head();loadHits(full);if(P.nxOb)nxFx();
   }catch(e){if(my!==token)return;if(e.soft&&cache.length)return;msg(e.soft?"Reconnecting to the data feed…":e.message);}
 }
 function head(){const s=snap.find(x=>x.symbol===P.sym),p=$("tv-px"),c=$("tv-chg");if(!p)return;const last=cache.at(-1);p.textContent=last?fmtP(last.close):"—";
@@ -234,6 +234,90 @@ function onClick(p){
   }
 }
 
+
+/* ---------- NEXTRA order-block layer: zones, sweeps, what the rules would have traded, and where the next signal could come from ---------- */
+let nx=null,nxKey="",nxAt=0,nxBusy=false,nxErr="",nxRaf=0,nxDraw=0;
+async function loadNx(force){
+  if(!P.nxOb||nxBusy)return;const key=P.sym+"|"+P.iv;
+  if(!force&&key===nxKey&&Date.now()-nxAt<30000)return;
+  nxBusy=true;const my=key;if(key!==nxKey)nxErr="";
+  try{const{r,d}=await jget("/api/nextra/ob/chart?sym="+encodeURIComponent(P.sym)+"&tf="+encodeURIComponent(P.iv),2);
+    if(my!==P.sym+"|"+P.iv)return;
+    if(r.ok){nx=d;nxErr="";}else{nx=null;nxErr=d.error||"not available";if(d.syms)nxErr+=": "+d.syms.join(", ");}
+    nxKey=key;nxAt=Date.now();
+  }catch(e){if(!nx)nxErr="loading…";nxAt=Date.now()-20000;}
+  finally{nxBusy=false;}
+}
+function nxFx(){
+  const pe=$("tv-price-c");if(!pe)return;let g=$("tv-ob");
+  if(!P.nxOb){if(g)g.remove();nx=null;nxKey="";return;}
+  if(!g){g=document.createElement("canvas");g.id="tv-ob";g.className="tv-ob";pe.appendChild(g);}
+  loadNx(false);if(!nxRaf)nxRaf=requestAnimationFrame(nxLoop);
+}
+function nxLoop(t){
+  nxRaf=0;const pe=$("tv-price-c"),g=$("tv-ob");if(!pe||!g||!P.nxOb||!priceChart)return;
+  nxRaf=requestAnimationFrame(nxLoop);if(t-nxDraw<60)return;nxDraw=t;
+  const cv=[...pe.querySelectorAll("canvas")].filter(c=>c!==g&&c.id!=="tv-glow"&&c.width>150&&c.height>100);if(!cv.length)return;
+  const W=Math.max(...cv.map(c=>c.width)),H=Math.max(...cv.map(c=>c.height)),src=cv.filter(c=>c.width===W&&c.height===H)[0],pr=pe.getBoundingClientRect(),r=src.getBoundingClientRect();
+  if(g.width!==W||g.height!==H){g.width=W;g.height=H;}
+  g.style.cssText="left:"+(r.left-pr.left)+"px;top:"+(r.top-pr.top)+"px;width:"+r.width+"px;height:"+r.height+"px";
+  const x=g.getContext("2d"),k=W/Math.max(1,r.width);x.setTransform(k,0,0,k,0,0);x.clearRect(0,0,r.width,r.height);
+  if(Date.now()-nxAt>30000)loadNx(false);
+  nxPaint(x,r.width,r.height);
+}
+const nxP=p=>{try{const v=main.priceToCoordinate(p);return v==null||!isFinite(v)?null:v;}catch{return null;}};
+const nxX=t=>{if(!cache.length)return null;if(t<cache[0].time)return-4;try{const v=priceChart.timeScale().timeToCoordinate(snapT(t));return v==null||!isFinite(v)?null:v;}catch{return null;}};
+function nxPaint(x,w,h){
+  const f=n=>fmtP(n);x.font="600 "+(w<520?9:10)+"px ui-monospace,Menlo,Consolas,monospace";x.textBaseline="middle";
+  const note=t=>{x.fillStyle="rgba(8,12,18,.78)";const tw=x.measureText(t).width+14;x.fillRect(8,30,tw,20);x.fillStyle="#ffcf5a";x.fillText(t,15,40);};
+  if(!nx||nxKey!==P.sym+"|"+P.iv){note("NEXTRA OB · "+(nxErr||"loading…"));return;}
+  const d=nx,GR="25,214,143",RD="255,69,104";
+  /* zones */
+  if(P.nxZ)for(const z of d.zones){
+    const a=nxX(z.t0),b=z.t1!=null?nxX(z.t1):w;if(a==null||b==null)continue;
+    const y1=nxP(z.hi),y2=nxP(z.lo);if(y1==null||y2==null)continue;const x0=Math.max(-2,a),x1=Math.min(w,b);if(x1<=0||x0>=w)continue;
+    const col=z.dir>0?GR:RD,gone=z.state==="broken",top=Math.min(y1,y2),hh=Math.max(2,Math.abs(y2-y1));
+    x.fillStyle="rgba("+col+","+(gone?.05:z.major?.24:.15)+")";x.fillRect(x0,top,x1-x0,hh);
+    x.strokeStyle="rgba("+(gone?"150,160,175":col)+","+(gone?.45:.85)+")";x.lineWidth=z.major&&!gone?2:1;x.setLineDash(gone?[4,4]:[]);x.strokeRect(x0+.5,top+.5,x1-x0,hh);x.setLineDash([]);
+    const lab=(z.dir>0?"DEMAND ":"SUPPLY ")+(gone?"mitigated":(z.major?"MAJOR ":"")+(z.state==="fresh"?"FRESH":"RETESTED "+z.held+"×"));
+    if(x1-x0>60){x.fillStyle="rgba("+(gone?"170,180,195":col)+",.95)";x.fillText(lab,Math.max(x0,0)+5,top+(hh>16?9:-7));}
+  }
+  /* liquidity sweeps */
+  if(P.nxS)for(const s of d.sweeps){
+    const px=nxX(s.t),py=nxP(s.level);if(px==null||py==null||px<0||px>w)continue;
+    const col=s.dir>0?GR:RD;x.strokeStyle="rgba("+col+",.9)";x.fillStyle="rgba("+col+",.95)";x.lineWidth=1.5;x.setLineDash([3,3]);x.beginPath();x.moveTo(px-26,py);x.lineTo(px+26,py);x.stroke();x.setLineDash([]);
+    x.beginPath();x.arc(px,py,3.2,0,6.283);x.fill();x.fillText((s.dir>0?"▲ ":"▼ ")+"SWEEP"+(s.eq?" =":""),px+6,py+(s.dir>0?12:-12));
+  }
+  /* what the rules would have traded (and how it ended) */
+  if(P.nxG){
+    for(const t of d.trades){
+      const px=nxX(t.t),py=nxP(t.entry);if(px==null||py==null||px<-30||px>w+30)continue;
+      const win=t.r>0.05,col=win?GR:t.r<-0.05?RD:"150,160,175",ex=nxX(t.t1),ey=nxP(t.exit);
+      if(ex!=null&&ey!=null){x.strokeStyle="rgba("+col+",.7)";x.lineWidth=1.2;x.setLineDash([2,3]);x.beginPath();x.moveTo(px,py);x.lineTo(ex,ey);x.stroke();x.setLineDash([]);x.fillStyle="rgba("+col+",.95)";x.beginPath();x.arc(ex,ey,2.5,0,6.283);x.fill();x.fillText((t.r>=0?"+":"")+t.r+"R "+t.why.toLowerCase(),ex+5,ey);}
+      nxArrow(x,px,py,t.dir,t.dir>0?GR:RD,(t.dir>0?"BUY ":"SELL ")+t.tags.filter(q=>!/tested/.test(q)).join(" · "));
+    }
+    for(const t of d.pending){
+      const px=nxX(t.t),py=nxP(t.entry);if(px==null||py==null)continue;const col=t.dir>0?GR:RD;
+      for(const[p2,lab,c2]of[[t.stop,"STOP",RD],[t.tp,"TARGET "+t.rr+"R",GR]]){const yy=nxP(p2);if(yy==null)continue;x.strokeStyle="rgba("+c2+",.9)";x.lineWidth=1.2;x.setLineDash([6,4]);x.beginPath();x.moveTo(px,yy);x.lineTo(w,yy);x.stroke();x.setLineDash([]);x.fillStyle="rgba("+c2+",1)";x.textAlign="right";x.fillText(lab+" "+f(p2),w-6,yy-7);x.textAlign="left";}
+      nxArrow(x,px,py,t.dir,col,"NEW "+(t.dir>0?"BUY ":"SELL ")+t.tags.join(" · "),true);
+    }
+  }
+  /* where the next signal can come from */
+  const L=["NEXTRA OB · "+P.iv.toUpperCase()+" · "+d.base+" · 4h trend "+(d.bias>0?"UP":d.bias<0?"DOWN":"sideways")];
+  const nb=d.next.buy,ns=d.next.sell;
+  L.push(nb?"BUY watch  "+f(nb.lo)+" – "+f(nb.hi)+"  ("+(nb.dist<=0?"inside":"−"+nb.dist+"%")+") "+(nb.major?"MAJOR ":"")+(nb.state==="fresh"?"FRESH":"RETESTED "+nb.held+"×"):"BUY watch  none close");
+  L.push(ns?"SELL watch "+f(ns.lo)+" – "+f(ns.hi)+"  ("+(ns.dist<=0?"inside":"+"+ns.dist+"%")+") "+(ns.major?"MAJOR ":"")+(ns.state==="fresh"?"FRESH":"RETESTED "+ns.held+"×"):"SELL watch none close");
+  if(d.pending.length)L.push("● signal on the last closed candle: "+d.pending.map(q=>(q.dir>0?"BUY ":"SELL ")+q.tags[0]).join(" / "));
+  for(let i=0;i<L.length;i++){let q=L[i];while(q.length>8&&x.measureText(q).width>w-34)q=q.slice(0,-2);if(q!==L[i])q=q.trimEnd()+"…";L[i]=q;}
+  const tw=Math.max(...L.map(q=>x.measureText(q).width))+16;x.fillStyle="rgba(8,12,18,.78)";x.fillRect(8,30,tw,L.length*15+8);
+  L.forEach((q,i)=>{x.fillStyle=i===0?"#cfe3ff":q.startsWith("BUY")?"#19d68f":q.startsWith("SELL")?"#ff6b86":"#ffcf5a";x.fillText(q,15,39+i*15);});
+}
+function nxArrow(x,px,py,dir,col,label,big){
+  const s=big?7:5;x.fillStyle="rgb("+col+")";x.beginPath();
+  if(dir>0){x.moveTo(px,py+2);x.lineTo(px-s,py+2+s*1.6);x.lineTo(px+s,py+2+s*1.6);}else{x.moveTo(px,py-2);x.lineTo(px-s,py-2-s*1.6);x.lineTo(px+s,py-2-s*1.6);}
+  x.closePath();x.fill();x.fillStyle="rgba("+col+",1)";x.fillText(label,px-s,py+(dir>0?s*1.6+14:-s*1.6-14));
+}
+
 /* ---------- popovers ---------- */
 const chk=(id,on,txt)=>'<label class="tv-row"><input type="checkbox" id="'+id+'"'+(on?" checked":"")+'><span>'+txt+'</span></label>';
 const num=(id,v,mn,mx)=>'<input type="number" id="'+id+'" value="'+v+'" min="'+mn+'" max="'+mx+'" inputmode="numeric">';
@@ -242,7 +326,9 @@ function popIndicators(){return'<h4>Indicators</h4>'+chk("tp-vol",P.volOn,"Volum
   chk("tp-ma",P.maOn,"Volume moving average")+'<div class="tv-row sub"><span>Length (bars)</span>'+num("tp-mal",P.maLen,2,200)+'</div>'+
   chk("tp-rsi",P.rsiOn,"RSI pane")+'<div class="tv-row sub"><span>Length</span>'+num("tp-rl",P.rsiLen,2,100)+'</div>'+
   '<div class="tv-row sub"><span>Levels (high / low)</span><span class="two">'+num("tp-rh",P.rsiHi,50,95)+num("tp-rlo",P.rsiLo,5,50)+'</span></div>'+
-  chk("tp-mk",P.marks,"Your alert marks (green = sent, grey = held back) and first-alert line");}
+  chk("tp-mk",P.marks,"Your alert marks (green = sent, grey = held back) and first-alert line")+
+  '<h4>NEXTRA order blocks</h4>'+chk("tp-nx",P.nxOb,"NEXTRA OB layer (BTC, ETH, SOL, BNB, XRP, DOGE, gold · 15m / 1h / 4h / 1d)")+
+  '<div class="tv-row sub"><span>Show</span></div>'+chk("tp-nxz",P.nxZ,"Demand / supply zones (FRESH · RETESTED · MAJOR)")+chk("tp-nxs",P.nxS,"Liquidity sweeps")+chk("tp-nxg",P.nxG,"Signals the rules would have taken, with how they ended")+'<p class="muted">Top-left box = where the next BUY / SELL signal can come from. A signal fires on the candle that closes back out of a zone.</p>';}
 function popDraw(){const l=mine();return'<h4>Drawings on '+esc(P.sym.replace(/USDT$/,""))+'</h4><div class="tv-row"><span>New drawing colour</span><input type="color" id="tp-dc" value="'+P.dcol+'"></div>'+
   (l.length?'<ul class="tv-dl">'+l.map((d,i)=>'<li><span class="sw" style="background:'+d.c+'"></span>'+(d.k==="h"?"Horizontal line · "+fmtP(d.p):"Trend line · "+fmtP(d.a.p)+" → "+fmtP(d.b.p))+'<button class="x" data-del="'+i+'" title="Delete">×</button></li>').join("")+'</ul><button class="btn" id="tp-dclear">Clear all on this coin</button>':'<p class="muted">Nothing drawn yet. Use the ─ and ╱ tools on the left of the chart.</p>');}
 function popSet(){return'<h4>Chart settings</h4>'+
@@ -295,6 +381,7 @@ function wirePop(k){
     on("tp-ma","change",e=>{P.maOn=e.target.checked;save();mSeries.applyOptions({visible:P.volOn&&P.maOn});legend(null);});
     on("tp-mal","change",e=>{P.maLen=Math.min(200,Math.max(2,Math.round(+e.target.value)||20));e.target.value=P.maLen;save();mSeries.setData(smaVol(cache,P.maLen));legend(null);});
     on("tp-rsi","change",e=>{P.rsiOn=e.target.checked;save();rebuild();});
+    on("tp-nx","change",e=>{P.nxOb=e.target.checked;save();nxFx();});on("tp-nxz","change",e=>{P.nxZ=e.target.checked;save();});on("tp-nxs","change",e=>{P.nxS=e.target.checked;save();});on("tp-nxg","change",e=>{P.nxG=e.target.checked;save();});
     on("tp-rl","change",e=>{P.rsiLen=Math.min(100,Math.max(2,Math.round(+e.target.value)||14));e.target.value=P.rsiLen;save();if(rSeries)rSeries.setData(rsiData(cache,P.rsiLen));});
     const lv=()=>{P.rsiHi=Math.min(95,Math.max(50,Math.round(+g("tp-rh").value)||70));P.rsiLo=Math.min(50,Math.max(5,Math.round(+g("tp-rlo").value)||30));g("tp-rh").value=P.rsiHi;g("tp-rlo").value=P.rsiLo;save();rebuild();};
     on("tp-rh","change",lv);on("tp-rlo","change",lv);
