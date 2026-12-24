@@ -19,14 +19,14 @@ const PRESETS={
   neon:{name:"Full black · glow",bg:"#000000",grid:"#080c0a",text:"#7fd9b5",up:"#00ffa3",down:"#ff2d6f",cross:"#3a6f5a",ma:"#ffe14d",rsi:"#00d9ff",border:"#0d1a14",glow:true},
   gold:{name:"Gold on black",bg:"#0b0905",grid:"#1c1708",text:"#c8b27a",up:"#ffd75e",down:"#c2412d",cross:"#8a7020",ma:"#ffffff",rsi:"#ffd75e",border:"#2e2610"}
 };
-const SITE={dark:PRESETS.night,glass:{...PRESETS.night,name:"Site",bg:"#0a1220",grid:"#16233b",text:"#a7b8d2",border:"#28395a"},light:{...PRESETS.tvlight,name:"Site"}};
+const SITE={v2:{...PRESETS.night,name:"Site",bg:"#03080b",grid:"#0a181e",text:"#7fb4c0",up:"#2df5a1",down:"#ff4d6d",cross:"#3df2ff",ma:"#ffb347",rsi:"#3df2ff",border:"#17353d"},dark:PRESETS.night,glass:{...PRESETS.night,name:"Site",bg:"#0a1220",grid:"#16233b",text:"#a7b8d2",border:"#28395a"},light:{...PRESETS.tvlight,name:"Site"}};
 const COLKEYS=[["bg","Background"],["grid","Grid"],["text","Text"],["up","Up candle"],["down","Down candle"],["cross","Crosshair"],["ma","Volume MA"],["rsi","RSI line"]];
 const DEF={sym:"BTCUSDT",iv:"15m",type:"candles",preset:"night",over:{},gridV:true,gridH:true,wm:true,fs:11,volOn:true,volOp:30,maOn:true,maLen:20,rsiOn:true,rsiLen:14,rsiHi:70,rsiLo:30,rsiH:150,marks:true,scale:0,magnet:false,utc:false,wl:true,wlTab:"gold",draw:{},dcol:"#ffd75e",nxOb:false,nxZ:true,nxS:true,nxG:true};
 let P={...DEF};
 try{const s=JSON.parse(localStorage.getItem("nvx-tv")||"null");if(s&&typeof s==="object")P={...DEF,...s,over:{...(s.over||{})},draw:{...(s.draw||{})}};}catch{}
 const save=()=>{try{localStorage.setItem("nvx-tv",JSON.stringify(P));}catch{}};
-const siteKey=()=>{const t=document.documentElement.getAttribute("data-theme");return t==="glass"||t==="light"?t:"dark";};
-const colors=()=>({...(P.preset==="site"?SITE[siteKey()]:PRESETS[P.preset]||PRESETS.night),...P.over});
+const siteKey=()=>{const t=document.documentElement.getAttribute("data-theme");return t==="glass"||t==="light"||t==="v2"?t:"dark";};
+const colors=()=>({...(P.preset==="site"||(P.preset==="night"&&siteKey()==="v2")?SITE[siteKey()]:PRESETS[P.preset]||PRESETS.night),...P.over});
 const rgba=(hex,a)=>{const m=/^#?([0-9a-f]{6})$/i.exec(hex||"");if(!m)return hex;const n=parseInt(m[1],16);return"rgba("+(n>>16)+","+(n>>8&255)+","+(n&255)+","+a+")";};
 const kfmt=n=>n>=1e9?(n/1e9).toFixed(2)+"B":n>=1e6?(n/1e6).toFixed(2)+"M":n>=1e3?(n/1e3).toFixed(1)+"K":n.toFixed(0);
 const precisionFor=p=>p>0?Math.max(2,Math.min(10,4-Math.floor(Math.log10(p)))):2;
