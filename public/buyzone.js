@@ -480,6 +480,15 @@ document.addEventListener("click",async e=>{if(!e.target.closest("#gz-ln-save"))
   const d=await call("PUT","/api/alerts/settings",{learn:{on:$("gz-ln-on").checked,target:Number($("gz-ln-t").value)||60,auto:$("gz-ln-auto")?$("gz-ln-auto").checked:false,feats:on.length===fs.length?[]:on}});if(d){if(HN)HN.touched=false;note("Learner settings saved.");setTimeout(()=>hnLoad(false),1500);}});
 
 /* ---------- "Why wasn't this coin caught?" ---------- */
+function replayHtml(rp){
+  if(!rp)return"";
+  if(rp.error)return'<h3 class="gz-dg-h">Replay</h3><p class="muted">'+esc(rp.error)+'</p>';
+  const chip=c=>c.fired==="sent"?'<b class="gz-rp sent">ALERT SENT</b>':c.fired==="held"?'<b class="gz-rp held">FIRED · HELD BY QUALITY GATE</b>':c.verdict==="pass"?'<b class="gz-rp pass">WOULD HAVE FIRED</b>':c.verdict==="cooldown"?'<b class="gz-rp cd">COOLDOWN</b>':'<b class="gz-rp blk">BLOCKED</b>';
+  const gl=g=>'<li class="'+(g.unknown?"na":g.ok?"ok":"no")+'"><span>'+(g.unknown?"–":g.ok?"✓":"✗")+'</span><b>'+esc(g.name)+'</b><small>'+esc(g.detail||"")+'</small></li>';
+  return'<h3 class="gz-dg-h">Replay · every RSI cross in the last ~36 h</h3><p class="gz-note">Each time the RSI of your alert crossed its level, with the numbers each filter saw at that moment. Approximate (it uses each bar\'s high/low, the live engine watches every tick). Not replayable: 24h volume and market cap back then, open-interest history and the Pump Lab quality gate.</p>'+
+    rp.rules.map(r=>'<div class="gz-dg-rule"><b>'+esc(r.rule)+'</b> <small>'+esc(String(r.tf).toUpperCase())+' RSI '+esc(r.op)+' '+r.level+'</small>'+(r.note?'<small class="gz-dg-note">'+esc(r.note)+'</small>':'')+
+      (r.crossings.length?r.crossings.map(c=>'<div class="gz-rp-row"><div class="gz-rp-h"><b>'+clock(c.t)+'</b> <small>RSI '+(c.prev==null?"—":c.prev)+' → '+(c.rsi==null?"—":c.rsi)+' · '+px(c.price)+'</small>'+chip(c)+'</div>'+(c.gates.length?'<ul class="gz-dg">'+c.gates.map(gl).join("")+'</ul>':'<small class="gz-dg-note">No extra filters on this alert.</small>')+(c.verdict==="cooldown"?'<small class="gz-dg-note">'+esc(c.why)+'</small>':'')+'</div>').join(""):(r.note?"":'<small class="gz-dg-note">The RSI did not cross the level on this coin in the last ~36 h, so this alert had nothing to fire on.</small>'))+'</div>').join("");
+}
 function gateHtml(g){return'<li class="'+(g.ok?"ok":"no")+'"><span>'+(g.ok?"✓":"✗")+'</span><b>'+esc(g.name)+'</b><small>'+esc(g.detail||"")+'</small></li>';}
 async function runDiag(){
   const q=$("gz-dg-q").value.trim(),out=$("gz-dg-out");if(!q)return;
@@ -491,6 +500,7 @@ async function runDiag(){
     const rs=Object.entries(d.rsis||{}).filter(([,v])=>v!=null).map(([k,v])=>k.toUpperCase()+" "+v.toFixed(0)).join(" · ");
     let h='<p class="gz-note"><b>'+esc(d.base)+'</b> · price '+px(d.price)+' · 24h volume $'+Math.round(d.volume/1000)+'K · '+(d.hasFutures?"has futures":"spot only")+(d.mcap?' · mcap $'+Math.round(d.mcap/1e6)+'M':'')+(d.oi1h!=null?' · OI 1h '+(d.oi1h>=0?"+":"")+d.oi1h+'%':'')+(d.funding!=null?' · funding '+(d.funding>=0?'+':'')+d.funding.toFixed(3)+'%':'')+'<br>RSI now: '+esc(rs)+'<br>'+(d.golden?'On the Golden list (alerted '+d.golden.count+'×).':'Not on the Golden list.')+(d.hits&&d.hits.length?' Recent alerts: '+d.hits.map(x=>clock(x.t)).join(", ")+'.':' No alert has fired on it recently.')+'</p>';
     h+='<h3 class="gz-dg-h">Your alerts</h3>'+(d.alerts.length?d.alerts.map(a=>'<div class="gz-dg-rule"><b>'+esc(a.rule)+'</b> <small>'+esc(String(a.tf).toUpperCase())+' RSI '+esc(a.op)+' '+a.level+'</small>'+(a.blocks.length?'<ul class="gz-dg">'+a.blocks.map(x=>'<li class="no"><span>✗</span><b>'+esc(x)+'</b></li>').join("")+'</ul>':'<ul class="gz-dg"><li class="ok"><span>✓</span><b>Coin passes this alert\'s filters</b></li></ul>')+'<small class="gz-dg-note">'+esc(a.note||"")+'</small></div>').join(""):'<p class="muted">No alerts are set up.</p>');
+    h+=replayHtml(d.replay);
     h+='<h3 class="gz-dg-h">Early Pump Radar</h3><ul class="gz-dg">'+d.radar.gates.map(gateHtml).join("")+'</ul>';
     if(d.gate){const g=d.gate,gs=d.gateSettings||{};h+='<h3 class="gz-dg-h">Quality gate (Telegram + Golden)</h3><ul class="gz-dg">'+
       (!g.hasModel?'<li class="no"><span>–</span><b>Pump Lab has no model yet</b><small>the gate lets everything through until the first backfill</small></li>':

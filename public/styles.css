@@ -369,3 +369,8 @@ body.tab-chart .subbar,body.tab-chart #scr-main{display:none}
 th,.gz-table thead th{background:#121720!important}.gz-tabs{background:rgba(8,10,14,.97)!important}
 
 .tv-ob{position:absolute;z-index:5;pointer-events:none}
+
+.gz-dg li.na span{color:#8b97ab}.gz-rp-row{margin:8px 0 4px;padding:6px 8px;background:rgba(255,255,255,.025);border:1px solid var(--line);border-radius:8px}
+.gz-rp-h{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px}.gz-rp-h small{color:#8b97ab}
+.gz-rp{margin-left:auto;font-size:10.5px;letter-spacing:.08em;padding:2px 7px;border-radius:999px;border:1px solid}
+.gz-rp.blk{color:#ff6b88;border-color:rgba(255,107,136,.45)}.gz-rp.pass{color:#5fe0a4;border-color:rgba(95,224,164,.45)}.gz-rp.sent{color:#5fe0a4;border-color:rgba(95,224,164,.45);background:rgba(95,224,164,.1)}.gz-rp.held{color:#f5c04a;border-color:rgba(245,192,74,.45)}.gz-rp.cd{color:#8b97ab;border-color:rgba(139,151,171,.4)}

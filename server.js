@@ -11,6 +11,7 @@ import {createMcap} from "./mcap.js";
 import {createGainers} from "./gainers.js";
 import {createHunt} from "./hunt.js";
 import {createNextra} from "./nextra.js";
+import {replay as whyReplay} from "./whynot.js";
 import fs from "node:fs";
 
 const app=express(),server=createServer(app),wss=new WebSocketServer({noServer:true,perMessageDeflate:{threshold:1024}});
@@ -281,13 +282,26 @@ function updateStatus(){const p=state.progress,fourH=[...state.coins.values()].f
 
 /* ---- HTTP API ------------------------------------------------------------------------------- */
 /* "why wasn't this coin caught?": every gate of the alerts and the radar for one coin, with the live numbers (read-only) */
+const dgHits=new Map();
 app.get("/api/diag",async(req,res)=>{
   const q=String(req.query.symbol||"").toUpperCase().replace(/[^A-Z0-9]/g,"");if(!q)return res.status(400).json({error:"Type a coin symbol."});
   const sym=q.endsWith("USDT")?q:q+"USDT",c=state.coins.get(sym);
   if(!c)return res.json({symbol:sym,found:false,futuresContract:contractMeta.has(sym.replace(/USDT$/,"_USDT")),message:curSrc==="spot"?"This coin is not in the screener's list (the screener is on the MEXC SPOT data source).":"This coin is not in the screener's list: it is not an active MEXC USDT perpetual (or its 24h turnover is below the minimum).",});
   const gold=alerts.golden().find(g=>g.symbol===sym);
   const snap=snapshot(c);let gate=null;try{gate=await pumplab.gateInfo(c);}catch{}
-  res.json({gate,gateSettings:alerts.settings().gate||null,funding:c.funding??null,symbol:sym,found:true,base:c.base,price:c.price,volume:c.quoteVolume||0,mcap:c.mcap||null,hasFutures:!!c.hasFutures,oi1h:c.oi1h??null,oi4h:c.oi4h??null,rsis:snap.rsis,
+  /* replay: every RSI crossing of each enabled alert over the last ~36 h and which gate stopped it (candles are fetched here; a few requests, so limited per IP) */
+  let rp=null;
+  try{
+    const ip=req.ip||"?",nw=Date.now(),h=dgHits.get(ip);
+    if(h&&nw<h.reset&&h.n>=12)rp={error:"Too many checks in a minute — wait a little."};
+    else{dgHits.set(ip,h&&nw<h.reset?{n:h.n+1,reset:h.reset}:{n:1,reset:nw+60000});
+      const rules=alerts.rules().filter(r=>r.enabled),need=new Set(["5m"]);
+      for(const r of rules){need.add(r.tf);(r.also||[]).forEach(a=>need.add(a.tf));if(r.vol&&r.vol.on)need.add(r.vol.tf);if(r.flow&&(r.flow.runOn||r.flow.dOn))need.add(r.flow.tf);}
+      const LIM={"1m":500,"5m":500,"15m":300,"1h":200,"4h":150,"1d":120,"1w":60},rows={};
+      for(const tf of need){if(!LIM[tf])continue;try{rows[tf]=(await klines(sym,tf,LIM[tf])).candles;}catch(e){logErr(e);}}
+      rp={rules:whyReplay(rows,rules,alerts.hitsOf(sym),{now:Date.now(),hours:36}),candles:Object.fromEntries(Object.entries(rows).map(([k,v])=>[k,v.length]))};}
+  }catch(e){logErr(e);rp={error:"Replay failed: "+e.message};}
+  res.json({replay:rp,gate,gateSettings:alerts.settings().gate||null,funding:c.funding??null,symbol:sym,found:true,base:c.base,price:c.price,volume:c.quoteVolume||0,mcap:c.mcap||null,hasFutures:!!c.hasFutures,oi1h:c.oi1h??null,oi4h:c.oi4h??null,rsis:snap.rsis,
     golden:gold?{addedAt:gold.addedAt,count:gold.count||1}:null,hits:alerts.hitsOf(sym).slice(-8),alerts:alerts.explain(c),radar:radar.explain(c),warm:state.status});
 });
 app.get("/api/health",(_q,res)=>res.json({ok:true,excludedNonCrypto:{count:excludedNames.length,names:excludedNames.slice(0,200)},service:"NORDVEX RSI Screener",status:state.status,coins:state.coins.size,listed:state.universe.length,liveMarkets:state.liveMarkets,progress:state.progress,openInterest:state.oi,newListings:newListings.slice(-5),rateLimit:{weightPerSecond:RATE,backoffSeconds:Math.max(0,Math.ceil((backoffUntil-Date.now())/1000))},refresh:"ticker every 15s drives live RSI; candles re-fetched on close (exact 1m/5m candles for the top "+FAST["1m"]+"/"+FAST["5m"]+" coins, ticker-built for the rest)",errors:state.errors.slice(-4),updatedAt:state.lastUpdate,source:"MEXC Spot + Futures public REST"}));
