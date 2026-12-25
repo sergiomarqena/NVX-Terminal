@@ -445,9 +445,9 @@ export function createNextra({app,ticks,alerts,ctx=()=>null,logErr=()=>{},autost
   };
 
   /* ---- polling ---- */
-  let timer=null,busy=false;
+  let timer=null,busy=false,busyAt=0;
   async function poll(){
-    if(busy)return;busy=true;const t0=Date.now();
+    if(busy){if(Date.now()-busyAt<60000)return;logErr(new Error('NEXTRA poll was stuck for 60 s - restarted'));}busy=true;const t0=busyAt=Date.now();
     try{const rows=await ticks();st.error="";if(!rows||!rows.length)st.note="No futures data (the screener is on Spot)";else{st.note="";ingest(rows,Date.now());}st.lastMs=Date.now()-t0;}
     catch(e){st.error=String(e&&e.message||e).slice(0,140);if(!/backing off/.test(st.error))logErr(e);}
     busy=false;
