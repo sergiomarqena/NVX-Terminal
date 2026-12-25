@@ -20,6 +20,7 @@ function tick(){
   f.className=live?"on":/connect|load/i.test(t)?"amb":"off";f.lastChild.textContent=(live?"FEED LIVE":t?"FEED "+t.toUpperCase():"FEED —");
 }
 function sync(){
+  if(!on()&&document.body.classList.contains("tab-depth")&&window.NvxSetTab)NvxSetTab("screener");
   if(on()){build();if(!timer)timer=setInterval(tick,1000);tick();}
   else if(timer){clearInterval(timer);timer=null;}
 }

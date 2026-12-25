@@ -12,6 +12,7 @@ import {createGainers} from "./gainers.js";
 import {createHunt} from "./hunt.js";
 import {createNextra} from "./nextra.js";
 import {replay as whyReplay} from "./whynot.js";
+import {createFlow} from "./flow.js";
 import fs from "node:fs";
 
 const app=express(),server=createServer(app),wss=new WebSocketServer({noServer:true,perMessageDeflate:{threshold:1024}});
@@ -362,6 +363,15 @@ async function recentTrades(symbol){
   if(!Array.isArray(rows)||!rows.length)throw new Error("empty futures trades");
   if(!("T" in rows[0]))throw new Error("futures trades carry no buy/sell side");
   return{source:"MEXC futures trades",rows:rows.map(x=>({t:+x.t,q:(+x.p)*(+x.v)*size,buy:+x.T===1}))};}
+/* order-flow lab (spoof / iceberg suspects, big-order walls): depth + trades of every futures coin, scanned at FLOW_RATE requests/s (2 by default, of the shared 8/s) */
+let flowList=[],flowListAt=0;
+const flow=createFlow({app,logErr,dataDir:DATA_DIR,rate:Math.max(.5,Math.min(5,Number(process.env.FLOW_RATE||2))),ready:()=>Date.now()>=fBackoff,
+  coins:()=>{const t=Date.now();if(t-flowListAt>5000){flowListAt=t;flowList=[...state.coins.values()].filter(c=>c.fsym&&c.price>0).sort((a,b)=>(b.quoteVolume||0)-(a.quoteVolume||0)).map((c,i)=>({sym:c.symbol,b:c.base,p:c.price,chg:c.change24h,vol:c.quoteVolume,rsi:calc(c,"4h"),rank:i}));}return flowList;},
+  size:sym=>{const c=state.coins.get(sym);return c&&c.fsym?(contractInfo.get(c.fsym)||{}).size||1:1;},
+  depth:async sym=>{const c=state.coins.get(sym);if(!c||!c.fsym)throw new Error("no futures contract");const d=await futGetP("/api/v1/contract/depth/"+c.fsym+"?limit=50");if(!d||!Array.isArray(d.bids)||!Array.isArray(d.asks))throw new Error("depth: unexpected shape");return d;},
+  deals:async sym=>{const c=state.coins.get(sym);if(!c||!c.fsym)return[];const r=await futGetP("/api/v1/contract/deals/"+c.fsym+"?limit=100");return Array.isArray(r)?r:[];}});
+setInterval(()=>{for(const c of state.coins.values())if(c.fsym&&c.price>0)flow.tick(c.symbol,c.price);},15000);
+flow.start();
 const gainers=createGainers({app,coins:()=>state.coins,alerts,logErr});
 const hunt=createHunt({app,coins:()=>state.coins,alerts,fetchRows,logErr,settings:()=>alerts.settings()});huntRef=hunt;
 /* NEXTRA: fast long/short paper-trade signals from one futures ticker call every ~2 s (off until it is switched on in its tab) */

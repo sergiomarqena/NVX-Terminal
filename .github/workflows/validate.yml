@@ -25,6 +25,8 @@ jobs:
       - run: node --check dailybase.js
       - run: node --check ob.js
       - run: node --check whynot.js
+      - run: node --check flow.js
+      - run: node --check public/depth.js
       - run: node --check public/v2.js
       - run: node --check public/tgcenter.js
       - run: node --check pumplab.js

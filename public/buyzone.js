@@ -17,10 +17,12 @@ const LABEL={BUY:"BEST BUY",LEG2:"🚀 2ND LEG",WATCH:"WATCH",WAIT:"WAIT",DIP:"D
 function syncTop(){const t=document.querySelector(".topbar");if(!t)return;const st=getComputedStyle(t).position==="sticky";document.documentElement.style.setProperty("--topH",(st?t.offsetHeight:0)+"px");}
 addEventListener("resize",syncTop);
 function setTab(t,save){
-  tab=t==="golden"?"golden":t==="chart"?"chart":t==="nextra"?"nextra":"screener";
+  tab=t==="golden"?"golden":t==="chart"?"chart":t==="nextra"?"nextra":t==="depth"&&document.documentElement.getAttribute("data-theme")==="v2"?"depth":"screener";
   document.body.classList.toggle("tab-golden",tab==="golden");
   document.body.classList.toggle("tab-chart",tab==="chart");
   document.body.classList.toggle("tab-nextra",tab==="nextra");
+  document.body.classList.toggle("tab-depth",tab==="depth");
+  {const dx=$("dx");if(dx)dx.hidden=tab!=="depth";if(window.NvxDX){if(tab==="depth")NvxDX.show();else NvxDX.hide();}}
   const nx=$("nx");if(nx)nx.hidden=tab!=="nextra";
   if(window.NvxNX){if(tab==="nextra")NvxNX.show();else NvxNX.hide();}
   $("gz").hidden=tab!=="golden";
@@ -28,7 +30,7 @@ function setTab(t,save){
   syncTop();
   if(window.NvxTV){if(tab==="chart")NvxTV.show();else NvxTV.hide();}
   document.querySelectorAll("#tabs .tab").forEach(b=>b.classList.toggle("on",b.dataset.tab===tab));
-  if(save){try{localStorage.setItem("nvx-tab",tab);}catch{}try{history.replaceState(null,"",tab==="golden"?"#golden":tab==="chart"?"#chart":tab==="nextra"?"#nextra":location.pathname+location.search);}catch{}}
+  if(save){try{localStorage.setItem("nvx-tab",tab);}catch{}try{history.replaceState(null,"",tab==="golden"?"#golden":tab==="chart"?"#chart":tab==="nextra"?"#nextra":tab==="depth"?"#depth":location.pathname+location.search);}catch{}}
   if(tab==="golden"){load();startFx();}else{stopFx();if(typeof schedulePlot==="function")setTimeout(schedulePlot,30);dispatchEvent(new Event("resize"));}
 }
 document.querySelectorAll("#tabs .tab").forEach(b=>b.onclick=()=>setTab(b.dataset.tab,true));
@@ -518,7 +520,7 @@ gzBtns.forEach(x=>x.onclick=()=>{gzGo(x.dataset.gztGo);const t=$("gz-tabs");if(t
 function gzBadges(){const set=(id,n)=>{const e=$(id);if(!e)return;e.hidden=!n;e.textContent=n||"";};set("gzt-radar",document.querySelectorAll("#gz-rd-body tbody tr").length+(SU&&SU.items?SU.items.filter(x=>x.tier!=="b").length:0));set("gzt-buy",document.querySelectorAll("#gz-body tbody tr.s-BUY").length);}
 let gz0="buy";try{gz0=localStorage.getItem("nvx-gztab")||"buy";}catch{}gzGo(gz0,false);setInterval(gzBadges,3000);setTimeout(gzBadges,1500);
 window.NvxBZ={onPush(d){load();},onRadar(d){load();}};
-let init="screener";try{init=location.hash==="#golden"?"golden":location.hash==="#chart"?"chart":location.hash==="#nextra"?"nextra":localStorage.getItem("nvx-tab")||"screener";}catch{}
+let init="screener";try{init=location.hash==="#golden"?"golden":location.hash==="#chart"?"chart":location.hash==="#nextra"?"nextra":location.hash==="#depth"?"depth":localStorage.getItem("nvx-tab")||"screener";}catch{}
 window.NvxSetTab=t=>setTab(t,true);
 setTab(init,false);load();
 setInterval(()=>{if(tab==="golden"&&!document.hidden)load();},5000);
