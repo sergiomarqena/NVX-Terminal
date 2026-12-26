@@ -21,11 +21,19 @@ import fs from "node:fs";
 const app=express(),server=createServer(app),wss=new WebSocketServer({noServer:true,perMessageDeflate:{threshold:1024}});
 const PORT=Number(process.env.PORT||3000);
 /* JSON answers of /api/* are sent gzip-compressed when the browser accepts it (the market snapshot is ~300 KB, a candle answer ~30 KB) */
+const gzCache=new Map();let gzBytes=0;
 app.use((req,res,next)=>{
   if(!req.path.startsWith("/api/")||!/\bgzip\b/.test(req.headers["accept-encoding"]||""))return next();
   res.json=o=>{const body=Buffer.from(JSON.stringify(o));res.set("Vary","Accept-Encoding");res.type("json");
     if(body.length<1400)return res.end(body);
-    zlib.gzip(body,{level:1},(e,z)=>{if(e)return res.end(body);res.set("Content-Encoding","gzip");res.end(z);});return res;};
+    /* identical answers (many tabs polling the same thing) are compressed once: zlib runs on the thread pool and eats the tiny CPU quota */
+    const key=req.originalUrl,hit=gzCache.get(key);
+    if(hit&&hit.body.equals(body)){hit.at=Date.now();res.set("Content-Encoding","gzip");return res.end(hit.z);}
+    zlib.gzip(body,{level:1},(e,z)=>{if(e)return res.end(body);
+      gzBytes+=z.length+body.length-(hit?hit.z.length+hit.body.length:0);gzCache.set(key,{body,z,at:Date.now()});
+      if(gzBytes>3e6||gzCache.size>40){const old=[...gzCache.entries()].sort((a,b)=>a[1].at-b[1].at);
+        for(const [k,v] of old){if(gzBytes<=1.5e6&&gzCache.size<=24)break;gzCache.delete(k);gzBytes-=v.z.length+v.body.length;}}
+      res.set("Content-Encoding","gzip");res.end(z);});return res;};
   next();});
 /* one stray error in a background job must not restart the whole app: log it and carry on (counted in /api/health as crashesCaught) */
 let crashesCaught=0,lastCrash="";
@@ -119,7 +127,7 @@ function rankCoins(){[...state.coins.values()].sort((a,b)=>b.quoteVolume-a.quote
 /* paced futures REST (separate from the spot pacer: MEXC counts them separately) */
 /* prio = a person is waiting (chart): goes straight out and pushes the background queue back by one slot, so the average rate stays the same */
 async function futPace(prio=false){if(prio&&Date.now()>=fBackoff){fNext=Math.max(fNext,Date.now())+1000/FRATE;return;}for(;;){const now=Date.now();if(now<fBackoff){await sleep(fBackoff-now+250);continue;}const start=Math.max(fNext,now);fNext=start+1000/FRATE;if(start>now)await sleep(start-now);if(Date.now()>=fBackoff)return;}}
-async function futGetP(path,prio=false){await futPace(prio);const r=await fetch(FUT+path,{headers:{"user-agent":"NORDVEX-RSI-Screener/2.0"},signal:AbortSignal.timeout(prio?6000:15000)});
+async function futGetP(path,prio=false){await futPace(prio);const r=await fetch(FUT+path,{headers:{"user-agent":"NORDVEX-RSI-Screener/2.0"},signal:AbortSignal.timeout(prio?6000:25000)});
   if(r.status===429||r.status===418){const w=Math.min(600,Math.max(10,Number(r.headers.get("retry-after"))||30));fBackoff=Date.now()+w*1000;throw new Error("MEXC futures HTTP "+r.status+" - backing off "+w+"s");}
   if(!r.ok)throw new Error("MEXC futures HTTP "+r.status+" "+path);const d=await r.json();if(d.success===false||(d.code!==undefined&&d.code!==0&&d.code!==200))throw new Error("MEXC futures "+d.code+": "+(d.message||"request failed"));return d.data;}
 /* futures candles in the same row shape as spot: [openTime,o,h,l,c,volume,closeTime,quoteVolume], oldest first */
@@ -323,7 +331,7 @@ app.get("/api/diag",async(req,res)=>{
   res.json({replay:rp,gate,gateSettings:alerts.settings().gate||null,funding:c.funding??null,symbol:sym,found:true,base:c.base,price:c.price,volume:c.quoteVolume||0,mcap:c.mcap||null,hasFutures:!!c.hasFutures,oi1h:c.oi1h??null,oi4h:c.oi4h??null,rsis:snap.rsis,
     golden:gold?{addedAt:gold.addedAt,count:gold.count||1}:null,hits:alerts.hitsOf(sym).slice(-8),alerts:alerts.explain(c),radar:radar.explain(c),warm:state.status});
 });
-app.get("/api/health",(_q,res)=>res.json({ok:true,excludedNonCrypto:{count:excludedNames.length,names:excludedNames.slice(0,200)},service:"NORDVEX RSI Screener",loopLagMs:lagNow,rssMB:Math.round(process.memoryUsage().rss/1048576),crashesCaught,lastCrash:lastCrash||undefined,pacer:{futuresBacklogMs:Math.max(0,Math.round(fNext-Date.now())),spotBacklogMs:Math.max(0,Math.round(nextSlot-Date.now()))},live:live.stats(),status:state.status,coins:state.coins.size,listed:state.universe.length,liveMarkets:state.liveMarkets,progress:state.progress,openInterest:state.oi,newListings:newListings.slice(-5),rateLimit:{weightPerSecond:RATE,backoffSeconds:Math.max(0,Math.ceil((backoffUntil-Date.now())/1000))},refresh:"ticker every 15s drives live RSI; candles re-fetched on close (exact 1m/5m candles for the top "+FAST["1m"]+"/"+FAST["5m"]+" coins, ticker-built for the rest)",errors:state.errors.slice(-4),updatedAt:state.lastUpdate,source:"MEXC Spot + Futures public REST"}));
+app.get("/api/health",(_q,res)=>res.json({ok:true,excludedNonCrypto:{count:excludedNames.length,names:excludedNames.slice(0,200)},service:"NORDVEX RSI Screener",loopLagMs:lagNow,rssMB:Math.round(process.memoryUsage().rss/1048576),mem:(m=>({heapMB:Math.round(m.heapUsed/1048576),extMB:Math.round(m.external/1048576),abMB:Math.round(m.arrayBuffers/1048576),gzCacheKB:Math.round(gzBytes/1024)}))(process.memoryUsage()),crashesCaught,lastCrash:lastCrash||undefined,pacer:{futuresBacklogMs:Math.max(0,Math.round(fNext-Date.now())),spotBacklogMs:Math.max(0,Math.round(nextSlot-Date.now()))},live:live.stats(),status:state.status,coins:state.coins.size,listed:state.universe.length,liveMarkets:state.liveMarkets,progress:state.progress,openInterest:state.oi,newListings:newListings.slice(-5),rateLimit:{weightPerSecond:RATE,backoffSeconds:Math.max(0,Math.ceil((backoffUntil-Date.now())/1000))},refresh:"ticker every 15s drives live RSI; candles re-fetched on close (exact 1m/5m candles for the top "+FAST["1m"]+"/"+FAST["5m"]+" coins, ticker-built for the rest)",errors:state.errors.slice(-4),updatedAt:state.lastUpdate,source:"MEXC Spot + Futures public REST"}));
 app.get("/api/config",(_q,res)=>res.json({telegramConfigured:!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID),alertsLocked:!process.env.ALERT_PIN,whatsappConfigured:!!(process.env.WHATSAPP_ACCESS_TOKEN&&process.env.WHATSAPP_PHONE_NUMBER_ID&&process.env.WHATSAPP_TO),timeframes:TF,coinLimit:Number.isFinite(MAX_COINS)?MAX_COINS:"all",fastCoins:FAST,source:curSrc==="spot"?"MEXC Spot":"MEXC Futures (USDT perpetuals)",dataSource:curSrc,fallback:forceSpot,build:BUILD,futuresOnly:!!alerts.settings().futuresOnly}));
 app.get("/api/timeline",(_q,res)=>res.json(timeline()));
 /* hover card: change of the running candle vs the previous close, and how much its RSI moved, for one timeframe (computed on demand, so it costs nothing until someone hovers) */
@@ -408,7 +416,7 @@ const obRaw=new Map();
 const GOLDS=["XAU","XAUT","GOLD"];const OB_ALIAS={XAUUSDT:GOLDS,XAUUSD:GOLDS,XAUT:GOLDS,XAU:GOLDS,GOLD:GOLDS};
 function obContract(base){const b=String(base||"").toUpperCase().replace(/_?USDT$/,"")||"";for(const x of OB_ALIAS[b]||OB_ALIAS[String(base).toUpperCase()]||[b]){const k=x+"_USDT";if(contractInfo.has(k))return k;}return null;}
 const obFeed={contract:obContract,
-  candles:async(base,tf,limit)=>{const k=obContract(base);if(!k)throw new Error("no MEXC futures contract found for "+base);return await fkline(k,tf,limit);},
+  candles:async(base,tf,limit)=>{const k=obContract(base);if(!k)throw new Error("no MEXC futures contract found for "+base);for(let t=0;;t++){try{return await fkline(k,tf,limit);}catch(e){if(t>=2||!/timeout|abort/i.test(String(e.message)))throw e;await new Promise(r=>setTimeout(r,1500*(t+1)));}}},
   price:base=>{const k=obContract(base);return k?obRaw.get(k)||0:0;},
   /* coins on the move now / the most liquid coins (crypto perpetuals only: the screener list has no stocks, fiat or stablecoins) */
   movers:({n,minMove,minVol})=>[...state.coins.values()].filter(c=>c.fsym&&c.price>0&&(c.quoteVolume||0)>=minVol&&Math.abs(c.change24h||0)>=minMove).sort((a,b)=>Math.abs(b.change24h)-Math.abs(a.change24h)).slice(0,n).map(c=>c.base),
