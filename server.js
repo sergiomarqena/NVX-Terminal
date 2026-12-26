@@ -13,10 +13,23 @@ import {createHunt} from "./hunt.js";
 import {createNextra} from "./nextra.js";
 import {replay as whyReplay} from "./whynot.js";
 import {createFlow} from "./flow.js";
+import {createLive} from "./live.js";
+import zlib from "node:zlib";
+import {monitorEventLoopDelay} from "node:perf_hooks";
 import fs from "node:fs";
 
 const app=express(),server=createServer(app),wss=new WebSocketServer({noServer:true,perMessageDeflate:{threshold:1024}});
 const PORT=Number(process.env.PORT||3000);
+/* JSON answers of /api/* are sent gzip-compressed when the browser accepts it (the market snapshot is ~300 KB, a candle answer ~30 KB) */
+app.use((req,res,next)=>{
+  if(!req.path.startsWith("/api/")||!/\bgzip\b/.test(req.headers["accept-encoding"]||""))return next();
+  res.json=o=>{const body=Buffer.from(JSON.stringify(o));res.set("Vary","Accept-Encoding");res.type("json");
+    if(body.length<1400)return res.end(body);
+    zlib.gzip(body,{level:1},(e,z)=>{if(e)return res.end(body);res.set("Content-Encoding","gzip");res.end(z);});return res;};
+  next();});
+/* how late the server answers because it was busy (shown in /api/health as loopLagMs) */
+const lagH=monitorEventLoopDelay({resolution:20});lagH.enable();let lagNow={p50:0,p99:0,max:0};
+setInterval(()=>{lagNow={p50:Math.round(lagH.percentile(50)/1e6),p99:Math.round(lagH.percentile(99)/1e6),max:Math.round(lagH.max/1e6)};lagH.reset();},10000).unref();
 const BASE=process.env.MEXC_REST_URL||"https://api.mexc.com";
 const FUT=process.env.MEXC_FUTURES_URL||"https://contract.mexc.com";
 
@@ -92,31 +105,32 @@ function broadcastMarket(){if(clients.size)broadcast("market",marketPayload(fals
 
 /* ---- MEXC spot REST (paced) ----------------------------------------------------------------- */
 let nextSlot=0;
-async function pace(weight=1){for(;;){const now=Date.now();if(now<backoffUntil){await sleep(backoffUntil-now+250);continue;}const start=Math.max(nextSlot,now);nextSlot=start+weight*1000/(state.progress&&state.progress.percent<100?RATE_BOOT:RATE);if(start>now)await sleep(start-now);if(Date.now()>=backoffUntil)return;}}
-async function get(path,weight=1){await pace(weight);const r=await fetch(BASE+path,{headers:{"user-agent":"NORDVEX-RSI-Screener/2.0"},signal:AbortSignal.timeout(15000)});
+async function pace(weight=1,prio=false){if(prio){const now=Date.now();if(now>=backoffUntil){nextSlot=Math.max(nextSlot,now)+weight*1000/(state.progress&&state.progress.percent<100?RATE_BOOT:RATE);return;}}for(;;){const now=Date.now();if(now<backoffUntil){await sleep(backoffUntil-now+250);continue;}const start=Math.max(nextSlot,now);nextSlot=start+weight*1000/(state.progress&&state.progress.percent<100?RATE_BOOT:RATE);if(start>now)await sleep(start-now);if(Date.now()>=backoffUntil)return;}}
+async function get(path,weight=1,prio=false){await pace(weight,prio);const r=await fetch(BASE+path,{headers:{"user-agent":"NORDVEX-RSI-Screener/2.0"},signal:AbortSignal.timeout(prio?6000:15000)});
   if(r.status===429||r.status===418){const wait=Math.min(600,Math.max(10,Number(r.headers.get("retry-after"))||30));backoffUntil=Math.max(backoffUntil,Date.now()+wait*1000);throw new Error("MEXC API HTTP "+r.status+" — backing off "+wait+"s");}
   if(!r.ok)throw new Error("MEXC API HTTP "+r.status+" "+path);const d=await r.json();if(d&&d.code!==undefined&&d.code!==200)throw new Error("MEXC API "+d.code+": "+(d.msg||"request failed"));return d;}
 function tickerMap(t){const price=num(t.lastPrice),quote=num(t.quoteVolume)||num(t.volume)*price;return{price,change24h:num(t.priceChangePercent)*100,quoteVolume:quote,high24h:num(t.highPrice),low24h:num(t.lowPrice)};}
 function rankCoins(){[...state.coins.values()].sort((a,b)=>b.quoteVolume-a.quoteVolume).forEach((c,i)=>{c.rank=i;});}
 
 /* paced futures REST (separate from the spot pacer: MEXC counts them separately) */
-async function futPace(){for(;;){const now=Date.now();if(now<fBackoff){await sleep(fBackoff-now+250);continue;}const start=Math.max(fNext,now);fNext=start+1000/FRATE;if(start>now)await sleep(start-now);if(Date.now()>=fBackoff)return;}}
-async function futGetP(path){await futPace();const r=await fetch(FUT+path,{headers:{"user-agent":"NORDVEX-RSI-Screener/2.0"},signal:AbortSignal.timeout(15000)});
+/* prio = a person is waiting (chart): goes straight out and pushes the background queue back by one slot, so the average rate stays the same */
+async function futPace(prio=false){if(prio&&Date.now()>=fBackoff){fNext=Math.max(fNext,Date.now())+1000/FRATE;return;}for(;;){const now=Date.now();if(now<fBackoff){await sleep(fBackoff-now+250);continue;}const start=Math.max(fNext,now);fNext=start+1000/FRATE;if(start>now)await sleep(start-now);if(Date.now()>=fBackoff)return;}}
+async function futGetP(path,prio=false){await futPace(prio);const r=await fetch(FUT+path,{headers:{"user-agent":"NORDVEX-RSI-Screener/2.0"},signal:AbortSignal.timeout(prio?6000:15000)});
   if(r.status===429||r.status===418){const w=Math.min(600,Math.max(10,Number(r.headers.get("retry-after"))||30));fBackoff=Date.now()+w*1000;throw new Error("MEXC futures HTTP "+r.status+" - backing off "+w+"s");}
   if(!r.ok)throw new Error("MEXC futures HTTP "+r.status+" "+path);const d=await r.json();if(d.success===false||(d.code!==undefined&&d.code!==0&&d.code!==200))throw new Error("MEXC futures "+d.code+": "+(d.message||"request failed"));return d.data;}
 /* futures candles in the same row shape as spot: [openTime,o,h,l,c,volume,closeTime,quoteVolume], oldest first */
-async function fkline(fsym,iv,limit,endMs){
+async function fkline(fsym,iv,limit,endMs,prio=false){
   const ms=TF_MS[iv],end=Math.floor((endMs||Date.now())/1000)+1,start=end-Math.ceil(limit*ms/1000)-2;
-  const d=await futGetP("/api/v1/contract/kline/"+fsym+"?interval="+FREST_TF[iv]+"&start="+start+"&end="+end),rows=[];
+  const d=await futGetP("/api/v1/contract/kline/"+fsym+"?interval="+FREST_TF[iv]+"&start="+start+"&end="+end,prio),rows=[];
   if(d&&Array.isArray(d.time)){for(let i=0;i<d.time.length;i++){const t=num(d.time[i])*1000;rows.push([t,num(d.open[i]),num(d.high[i]),num(d.low[i]),num(d.close[i]),num(d.vol[i]),t+ms-1,num(d.amount&&d.amount[i])]);}}
   else if(Array.isArray(d)){for(const x of d){const t=num(x[0])*(num(x[0])<1e12?1000:1);rows.push([t,num(x[1]),num(x[2]),num(x[3]),num(x[4]),num(x[5]),t+ms-1,num(x[6])]);}}
   if(!fut.shape)fut.shape=Array.isArray(d)?"rows":d&&typeof d==="object"?Object.keys(d).join(","):typeof d;
   return rows.slice(-limit);}
 /* candle rows for any coin, whichever source the screener runs on */
-async function fetchRows(symbol,tf,limit,endMs){
+async function fetchRows(symbol,tf,limit,endMs,prio=false){
   const c=state.coins.get(symbol),fs=c&&c.fsym;
-  if(fs&&FREST_TF[tf]){try{const r=await fkline(fs,tf,limit,endMs);if(r.length)fut.ok++;else fut.fail++;return r;}catch(e){if(!/backing off/.test(e.message))fut.fail++;fut.lastErr=String(e.message).slice(0,120);throw e;}}
-  return get("/api/v3/klines?symbol="+symbol+"&interval="+REST_TF[tf]+"&limit="+limit+(endMs?"&endTime="+endMs:""),limit>300?3:1);}
+  if(fs&&FREST_TF[tf]){try{const r=await fkline(fs,tf,limit,endMs,prio);if(r.length)fut.ok++;else fut.fail++;return r;}catch(e){if(!/backing off/.test(e.message))fut.fail++;fut.lastErr=String(e.message).slice(0,120);throw e;}}
+  return get("/api/v3/klines?symbol="+symbol+"&interval="+REST_TF[tf]+"&limit="+limit+(endMs?"&endTime="+endMs:""),limit>300?3:1,prio);}
 /* switching the data source starts the screener's candle history over (everything is keyed by symbol, so the other modules keep working) */
 function resetForSource(){
   const next=SRC();if(curSrc===next)return;
@@ -305,7 +319,7 @@ app.get("/api/diag",async(req,res)=>{
   res.json({replay:rp,gate,gateSettings:alerts.settings().gate||null,funding:c.funding??null,symbol:sym,found:true,base:c.base,price:c.price,volume:c.quoteVolume||0,mcap:c.mcap||null,hasFutures:!!c.hasFutures,oi1h:c.oi1h??null,oi4h:c.oi4h??null,rsis:snap.rsis,
     golden:gold?{addedAt:gold.addedAt,count:gold.count||1}:null,hits:alerts.hitsOf(sym).slice(-8),alerts:alerts.explain(c),radar:radar.explain(c),warm:state.status});
 });
-app.get("/api/health",(_q,res)=>res.json({ok:true,excludedNonCrypto:{count:excludedNames.length,names:excludedNames.slice(0,200)},service:"NORDVEX RSI Screener",status:state.status,coins:state.coins.size,listed:state.universe.length,liveMarkets:state.liveMarkets,progress:state.progress,openInterest:state.oi,newListings:newListings.slice(-5),rateLimit:{weightPerSecond:RATE,backoffSeconds:Math.max(0,Math.ceil((backoffUntil-Date.now())/1000))},refresh:"ticker every 15s drives live RSI; candles re-fetched on close (exact 1m/5m candles for the top "+FAST["1m"]+"/"+FAST["5m"]+" coins, ticker-built for the rest)",errors:state.errors.slice(-4),updatedAt:state.lastUpdate,source:"MEXC Spot + Futures public REST"}));
+app.get("/api/health",(_q,res)=>res.json({ok:true,excludedNonCrypto:{count:excludedNames.length,names:excludedNames.slice(0,200)},service:"NORDVEX RSI Screener",loopLagMs:lagNow,pacer:{futuresBacklogMs:Math.max(0,Math.round(fNext-Date.now())),spotBacklogMs:Math.max(0,Math.round(nextSlot-Date.now()))},live:live.stats(),status:state.status,coins:state.coins.size,listed:state.universe.length,liveMarkets:state.liveMarkets,progress:state.progress,openInterest:state.oi,newListings:newListings.slice(-5),rateLimit:{weightPerSecond:RATE,backoffSeconds:Math.max(0,Math.ceil((backoffUntil-Date.now())/1000))},refresh:"ticker every 15s drives live RSI; candles re-fetched on close (exact 1m/5m candles for the top "+FAST["1m"]+"/"+FAST["5m"]+" coins, ticker-built for the rest)",errors:state.errors.slice(-4),updatedAt:state.lastUpdate,source:"MEXC Spot + Futures public REST"}));
 app.get("/api/config",(_q,res)=>res.json({telegramConfigured:!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID),alertsLocked:!process.env.ALERT_PIN,whatsappConfigured:!!(process.env.WHATSAPP_ACCESS_TOKEN&&process.env.WHATSAPP_PHONE_NUMBER_ID&&process.env.WHATSAPP_TO),timeframes:TF,coinLimit:Number.isFinite(MAX_COINS)?MAX_COINS:"all",fastCoins:FAST,source:curSrc==="spot"?"MEXC Spot":"MEXC Futures (USDT perpetuals)",dataSource:curSrc,fallback:forceSpot,build:BUILD,futuresOnly:!!alerts.settings().futuresOnly}));
 app.get("/api/timeline",(_q,res)=>res.json(timeline()));
 /* hover card: change of the running candle vs the previous close, and how much its RSI moved, for one timeframe (computed on demand, so it costs nothing until someone hovers) */
@@ -324,20 +338,26 @@ function limited(req,max){const ip=req.ip||"?",now=Date.now(),h=hits.get(ip);if(
 setInterval(()=>{const now=Date.now();for(const[k,v]of hits)if(now>v.reset)hits.delete(k);},60000).unref();
 const klineCache=new Map();
 /* shared by the chart endpoint and the alert volume filter: 4s cache, concurrent callers share one request */
-function klines(symbol,iv,limit,endMs){
-  const key=symbol+"|"+iv+"|"+limit+(endMs?"|"+endMs:""),now=Date.now();let entry=klineCache.get(key);
-  if(!entry||now-entry.at>=4000){
-    const p=fetchRows(symbol,iv,limit,endMs).then(rows=>({symbol,interval:iv,candles:rows.map(x=>[num(x[0]),num(x[1]),num(x[2]),num(x[3]),num(x[4]),num(x[5])])}));
+const klineLast=new Map();
+function klines(symbol,iv,limit,endMs,prio=false){
+  const key=symbol+"|"+iv+"|"+limit+(endMs?"|"+endMs:"")+(prio?"|p":""),now=Date.now();let entry=klineCache.get(key);
+  if(!entry||now-entry.at>=(prio?1500:4000)){
+    const p=fetchRows(symbol,iv,limit,endMs,prio).then(rows=>{const out={symbol,interval:iv,candles:rows.map(x=>[num(x[0]),num(x[1]),num(x[2]),num(x[3]),num(x[4]),num(x[5])])};if(prio)klineLast.set(key,{at:Date.now(),out});return out;});
     entry={at:now,p};klineCache.set(key,entry);p.catch(()=>{if(klineCache.get(key)===entry)klineCache.delete(key);});
-    if(klineCache.size>300)for(const k of[...klineCache.keys()].slice(0,100))klineCache.delete(k);}
+    if(klineCache.size>300)for(const k of[...klineCache.keys()].slice(0,100))klineCache.delete(k);
+    if(klineLast.size>200)for(const k of[...klineLast.keys()].slice(0,60))klineLast.delete(k);}
   return entry.p;}
+/* a chart request that fails (exchange hiccup) still gets the last good candles of the last 3 minutes instead of an error / long wait */
+async function klinesChart(symbol,iv,limit,endMs){
+  const key=symbol+"|"+iv+"|"+limit+(endMs?"|"+endMs:"")+"|p";
+  try{return await klines(symbol,iv,limit,endMs,true);}catch(e){const l=klineLast.get(key);if(l&&Date.now()-l.at<180000)return{...l.out,stale:true};throw e;}}
 app.get("/api/klines",async(req,res)=>{
   if(limited(req,120))return res.status(429).json({error:"Too many chart requests — slow down."});
   const symbol=String(req.query.symbol||"").toUpperCase(),iv=String(req.query.interval||"15m"),limit=Math.min(500,Math.max(30,Math.floor(Number(req.query.limit))||300));
   if(!state.coins.has(symbol))return res.status(404).json({error:"Unknown symbol."});
   if(!REST_TF[iv])return res.status(400).json({error:"Unsupported interval."});
   const before=Number(req.query.before)>0?Math.floor(Number(req.query.before)):0;
-  try{res.json(await klines(symbol,iv,limit,before||undefined));}catch(e){res.status(502).json({error:e.message});}});
+  try{res.set("Cache-Control","no-store").json(await klinesChart(symbol,iv,limit,before||undefined));}catch(e){res.status(502).json({error:e.message});}});
 let huntRef=null;
 const alerts=createAlerts({app,coins:()=>state.coins,calc,rsi,TF,TF_MS,klines,gate:c=>pumplab.gateInfo(c),learn:c=>huntRef?huntRef.score(c):null,momentum:c=>huntRef?huntRef.feats(c):null,onLearnSettings:()=>{if(huntRef)setTimeout(()=>huntRef.retrain(),50);},broadcast,logErr,ready:()=>state.progress.percent>=90});
 const buyzone=createBuyZone({app,coins:()=>state.coins,calc,rsi,alerts,broadcast,logErr});
@@ -365,13 +385,13 @@ async function recentTrades(symbol){
   return{source:"MEXC futures trades",rows:rows.map(x=>({t:+x.t,q:(+x.p)*(+x.v)*size,buy:+x.T===1}))};}
 /* order-flow lab (spoof / iceberg suspects, big-order walls): depth + trades of every futures coin, scanned at FLOW_RATE requests/s (2 by default, of the shared 8/s) */
 let flowList=[],flowListAt=0;
-const flow=createFlow({app,logErr,dataDir:DATA_DIR,rate:Math.max(.5,Math.min(5,Number(process.env.FLOW_RATE||2))),ready:()=>Date.now()>=fBackoff,
+const flow=createFlow({app,logErr,dataDir:DATA_DIR,rate:Math.max(.5,Math.min(5,Number(process.env.FLOW_RATE||2))),ready:()=>Date.now()>=fBackoff&&fNext-Date.now()<1200, /* the order-flow sweep only uses slots nobody is waiting for */
   coins:()=>{const t=Date.now();if(t-flowListAt>5000){flowListAt=t;flowList=[...state.coins.values()].filter(c=>c.fsym&&c.price>0).sort((a,b)=>(b.quoteVolume||0)-(a.quoteVolume||0)).map((c,i)=>({sym:c.symbol,b:c.base,p:c.price,chg:c.change24h,vol:c.quoteVolume,rsi:calc(c,"4h"),rank:i}));}return flowList;},
   size:sym=>{const c=state.coins.get(sym);return c&&c.fsym?(contractInfo.get(c.fsym)||{}).size||1:1;},
   depth:async sym=>{const c=state.coins.get(sym);if(!c||!c.fsym)throw new Error("no futures contract");const d=await futGetP("/api/v1/contract/depth/"+c.fsym+"?limit=50");if(!d||!Array.isArray(d.bids)||!Array.isArray(d.asks))throw new Error("depth: unexpected shape");return d;},
   deals:async sym=>{const c=state.coins.get(sym);if(!c||!c.fsym)return[];const r=await futGetP("/api/v1/contract/deals/"+c.fsym+"?limit=100");return Array.isArray(r)?r:[];}});
 setInterval(()=>{for(const c of state.coins.values())if(c.fsym&&c.price>0)flow.tick(c.symbol,c.price);},15000);
-flow.start();
+if(process.env.FLOW_OFF!=="1")flow.start();
 const gainers=createGainers({app,coins:()=>state.coins,alerts,logErr});
 const hunt=createHunt({app,coins:()=>state.coins,alerts,fetchRows,logErr,settings:()=>alerts.settings()});huntRef=hunt;
 /* NEXTRA: fast long/short paper-trade signals from one futures ticker call every ~2 s (off until it is switched on in its tab) */
@@ -391,7 +411,8 @@ const pumplab=createPumpLab({app,coins:()=>state.coins,get,rows:fetchRows,trades
 /* one shutdown path: save what is only kept in memory (radar sampling history, OI history), then exit */
 for(const sig of["SIGTERM","SIGINT"])process.once(sig,()=>{try{radar.flush();}catch{}try{setups.flush();}catch{}try{pumplab.flush();}catch{}try{gainers.flush();}catch{}try{hunt.flush();}catch{}try{nextra.flush();}catch{}try{saveOI();}catch{}process.exit(0);});
 app.get("/api/backtest",async(req,res)=>{try{if(limited(req,30))return res.status(429).json({error:"Too many requests."});const symbol=String(req.query.symbol||"").toUpperCase();if(!/^[A-Z0-9]{4,24}$/.test(symbol))return res.status(400).json({error:"Invalid symbol."});const rows=await fetchRows(symbol,"4h",500),closes=rows.map(x=>num(x[4])),values=closes.map((_,i)=>i<PERIOD?null:rsi(closes.slice(0,i+1)));let entry=null,trades=[];for(let i=PERIOD+1;i<values.length;i++){const p=values[i-1],v=values[i];if(p==null||v==null)continue;if(entry===null&&p<30&&v>=30)entry={price:closes[i],time:num(rows[i][0])};else if(entry&&v>=50){trades.push({entry:entry.price,exit:closes[i],returnPct:(closes[i]-entry.price)/entry.price*100,entryTime:entry.time,exitTime:num(rows[i][0])});entry=null;}}const wins=trades.filter(t=>t.returnPct>0).length,net=trades.reduce((a,t)=>a+t.returnPct,0);let equity=0,peak=0,maxDd=0;for(const t of trades){equity+=t.returnPct;peak=Math.max(peak,equity);maxDd=Math.max(maxDd,peak-equity);}res.json({symbol,timeframe:"4h",period:14,historyBars:rows.length,trades:trades.length,wins,losses:trades.length-wins,winRate:trades.length?wins/trades.length*100:null,netReturnPct:net,maxDrawdownPct:maxDd,latestTrades:trades.slice(-8).reverse(),method:"Educational RSI-14 illustration: cross back above 30, exit at 50.",disclaimer:"Historical illustration only; excludes fees and slippage. Not a prediction or recommendation."});}catch(e){res.status(502).json({error:e.message});}});
-server.on("upgrade",(req,socket,head)=>{if(req.url!=="/ws")return socket.destroy();wss.handleUpgrade(req,socket,head,ws=>wss.emit("connection",ws,req));});
+const live=createLive({server,url:process.env.MEXC_FUTURES_WS||(process.env.MEXC_FUTURES_URL?FUT.replace(/^http/,"ws")+"/edge":"wss://contract.mexc.com/edge"),fsymOf:sym=>{const c=state.coins.get(sym);return c&&c.fsym?c.fsym:null;},logErr});
+server.on("upgrade",(req,socket,head)=>{if(req.url==="/live"&&curSrc!=="spot")return live.handle(req,socket,head);if(req.url!=="/ws")return socket.destroy();wss.handleUpgrade(req,socket,head,ws=>wss.emit("connection",ws,req));});
 wss.on("connection",ws=>{ws.send(JSON.stringify({type:"hello",data:{status:state.status,coins:state.coins.size,listed:state.universe.length,build:BUILD,settings:alerts.settings()}}));if(state.coins.size)ws.send(JSON.stringify({type:"market",data:marketPayload()}));});
 
 /* ---- boot ----------------------------------------------------------------------------------- */

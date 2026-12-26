@@ -93,7 +93,7 @@ function glide(tm,tv){
   if(reduce||document.hidden||!main||!vSeries){apply(tm,tv);shown={m:tm,v:tv};return;}
   const o=tm.open!==undefined?tm.open:tm.value;
   const from=same?shown:{m:tm.open!==undefined?{...tm,high:o,low:o,close:o}:{...tm,value:o},v:{...tv,value:0}};
-  const t0=performance.now(),dur=1100;
+  const t0=performance.now(),dur=LIVE.on()?380:1100;
   const step=now=>{
     if(my!==gl||!main)return;
     const k=easeOut(Math.min(1,(now-t0)/dur));
@@ -113,10 +113,10 @@ function msg(t){const m=$("tv-msg");if(m){m.textContent=t||"";m.style.display=t?
 async function jget(url,tries=3){
   let last=null;
   for(let i=0;i<tries;i++){
-    try{const r=await fetch(url),t=await r.text();let d=null;try{d=JSON.parse(t);}catch{}
+    try{const r=await fetch(url,{signal:AbortSignal.timeout(10000)}),t=await r.text();let d=null;try{d=JSON.parse(t);}catch{}
       if(d&&(r.ok||r.status<500))return{r,d};last=Error(d&&d.error?d.error:"Connection hiccup");}
     catch(e){last=e;}
-    await new Promise(z=>setTimeout(z,500*(i+1)));
+    await new Promise(z=>setTimeout(z,250*(i+1)));
   }
   const e=last||Error("Connection hiccup");e.soft=true;throw e;
 }
@@ -141,11 +141,16 @@ let base=[];
 async function load(full){
   const my=++token,sym=P.sym,iv=P.iv;if(!priceChart)return;if(full){older=[];oldDone=false;oldBusy=false;}
   try{
-    const{r,d}=await jget("/api/klines?symbol="+encodeURIComponent(sym)+"&interval="+iv+"&limit=500");
+    /* a refresh only asks for the newest 40 candles and splices them in; opening a chart / switching coin asks for 500 */
+    let inc=!full&&lastTime&&base.length>=100;
+    let{r,d}=await jget("/api/klines?symbol="+encodeURIComponent(sym)+"&interval="+iv+"&limit="+(inc?40:500));
     if(my!==token||!priceChart)return;
     if(!r.ok)throw Error(d.error||"Chart data unavailable");
     let cs=d.candles.map(x=>({time:x[0]/1000,open:x[1],high:x[2],low:x[3],close:x[4],volume:x[5]}));
     if(!cs.length)throw Error("No candles returned for this pair");
+    if(inc){if(cs[0].time>base.at(-1).time){({r,d}=await jget("/api/klines?symbol="+encodeURIComponent(sym)+"&interval="+iv+"&limit=500"));if(my!==token||!priceChart)return;if(!r.ok)throw Error(d.error||"Chart data unavailable");cs=d.candles.map(x=>({time:x[0]/1000,open:x[1],high:x[2],low:x[3],close:x[4],volume:x[5]}));}
+      else cs=base.filter(c=>c.time<cs[0].time).concat(cs);}
+    LIVE.keep(cs);
     base=cs;if(older.length){const f=cs[0].time;const o=older.filter(c=>c.time<f);if(o.length!==older.length)older=o;cs=older.concat(cs);}
     cache=cs;byTime=new Map(cs.map(c=>[c.time,c]));
     const md=mainData(cs),vd=volData(cs),ma=smaVol(cs,P.maLen),rs=rSeries?rsiData(cs,P.rsiLen):null;
@@ -158,7 +163,7 @@ async function load(full){
     }else cs.forEach((c,i)=>{if(c.time>=lastTime){
       if(i===cs.length-1)glide(md[i],vd[i]);else{main.update(md[i]);vSeries.update(vd[i]);}
       mSeries.update(ma[i]);if(rSeries)rSeries.update(rs[i]);}});
-    lastTime=cs.at(-1).time;msg("");legend(null);head();loadHits(full);if(P.nxOb)nxFx();
+    lastTime=cs.at(-1).time;msg("");legend(null);head();loadHits(full);if(P.nxOb)nxFx();LIVE.sub();
   }catch(e){if(my!==token)return;if(e.soft&&cache.length)return;msg(e.soft?"Reconnecting to the data feed…":e.message);}
 }
 function head(){const s=snap.find(x=>x.symbol===P.sym),p=$("tv-px"),c=$("tv-chg");if(!p)return;const last=cache.at(-1);p.textContent=last?fmtP(last.close):"—";
@@ -416,7 +421,7 @@ function setType(t){P.type=t;save();const s=$("tv-type");if(s)s.value=t;if(!pric
 
 /* ---------- symbol, intervals, watchlist ---------- */
 const norm=s=>{s=String(s||"").toUpperCase().replace(/[^A-Z0-9]/g,"");if(!s)return"";return/USDT$/.test(s)?s:s+"USDT";};
-function setSym(s,keepIv){s=norm(s);if(!s)return;P.sym=s;save();hits=[];hitsSym="";pending=null;const q=$("tv-q");if(q)q.value=s.replace(/USDT$/,"");paintIvs();renderWL();if(priceChart){cache=[];lastTime=0;applyLook(false);load(true);}}
+function setSym(s,keepIv){s=norm(s);if(!s)return;P.sym=s;save();hits=[];hitsSym="";pending=null;const q=$("tv-q");if(q)q.value=s.replace(/USDT$/,"");paintIvs();renderWL();if(priceChart){cache=[];lastTime=0;msg("Loading "+s.replace(/USDT$/,"")+" "+P.iv+" …");applyLook(false);load(true);LIVE.sub();}}
 function paintIvs(){document.querySelectorAll("#tv-ivs [data-iv]").forEach(b=>b.classList.toggle("on",b.dataset.iv===P.iv));}
 async function loadSnap(){
   if(Date.now()-snapAt<14000)return;snapAt=Date.now();
@@ -462,7 +467,7 @@ function skeleton(){
     '<aside class="tv-wl" id="tv-wl"><div class="tv-wh"><input id="tv-wq" placeholder="Search coins" autocomplete="off"><button class="tv-wx" id="tv-wx" aria-label="Close list">×</button></div><div class="tv-wt"><button data-wt="gold">Golden ✦</button><button data-wt="gain">Gainers</button><button data-wt="mon" title="Coins MEXC has put on its futures assessment (monitoring) list: still tradeable, but they can be delisted">Monitoring</button><button data-wt="vol">Volume</button><button data-wt="all">All</button></div><div class="tv-wb" id="tv-wl-body"></div></aside></div></div>';
   const q=$("tv-q"),go=()=>{const v=q.value.trim();if(v)setSym(v);q.blur();};
   q.addEventListener("keydown",e=>{if(e.key==="Enter")go();});q.addEventListener("change",go);q.addEventListener("focus",()=>q.select());
-  $("tv-ivs").onclick=e=>{const b=e.target.closest("[data-iv]");if(!b)return;P.iv=b.dataset.iv;save();paintIvs();cache=[];lastTime=0;applyLook(false);load(true);};
+  $("tv-ivs").onclick=e=>{const b=e.target.closest("[data-iv]");if(!b)return;P.iv=b.dataset.iv;save();paintIvs();cache=[];lastTime=0;msg("Loading "+P.sym.replace(/USDT$/,"")+" "+P.iv+" …");applyLook(false);load(true);LIVE.sub();};
   $("tv-type").value=P.type;$("tv-type").onchange=e=>setType(e.target.value);
   document.querySelectorAll("#tv-bar [data-pop]").forEach(b=>b.onclick=()=>openPop(b.dataset.pop));
   document.querySelectorAll("#tv-tools [data-tool]").forEach(b=>b.onclick=()=>setTool(b.dataset.tool));
@@ -482,6 +487,36 @@ document.addEventListener("click",e=>{if(!isOpen||!popKey||!e.target.isConnected
 addEventListener("resize",()=>{if(isOpen)fit();});
 document.addEventListener("fullscreenchange",()=>{if(isOpen)setTimeout(fit,100);});
 
+
+/* ---------- live candle feed (/live): the exchange's own push of the running candle, so a 1m bar moves like on the exchange.
+   Without it (or if it drops) the chart polls as before. The REST candles only reconcile; they never pull a live bar backwards. ---------- */
+let restAt=0;
+const LIVE=(()=>{
+  let ws=null,key="",at=0,pend=null,pt=0,retry=0,rt=0,closed=true,lastBar=0;
+  const fresh=()=>Date.now()-at<6000,on=()=>fresh();
+  function open(){closed=false;if(ws&&ws.readyState<=1)return;
+    try{ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/live");}catch{return;}
+    ws.onopen=()=>{retry=0;key="";sub();};
+    ws.onmessage=e=>{let m;try{m=JSON.parse(e.data);}catch{return;}if(!m.k||m.s!==P.sym||m.iv!==P.iv)return;pend=m;if(!pt)pt=setTimeout(flush,110);};
+    ws.onclose=()=>{ws=null;key="";if(!closed){clearTimeout(rt);rt=setTimeout(open,Math.min(15000,1500*2**Math.min(retry++,4)));}};
+    ws.onerror=()=>{try{ws.close();}catch{}};}
+  function close(){closed=true;clearTimeout(rt);clearTimeout(pt);pt=0;pend=null;try{ws&&ws.close();}catch{}ws=null;key="";at=0;}
+  function sub(){if(!ws||ws.readyState!==1||!isOpen)return;const k=P.sym+"|"+P.iv;if(k===key)return;key=k;at=0;try{ws.send(JSON.stringify({s:P.sym,iv:P.iv}));}catch{}}
+  /* keep the bar we are drawing live if a REST refresh brings an older version of the same bar */
+  function keep(cs){const lb=cache.at(-1),L=cs.at(-1);if(fresh()&&lb&&lb.lv&&L&&L.time===lb.time)cs[cs.length-1]=lb;}
+  function flush(){pt=0;const m=pend;pend=null;if(!m||!priceChart||!main||!cache.length||m.s!==P.sym||m.iv!==P.iv)return;
+    const t=m.k[0]/1000,last=cache.at(-1);if(t<last.time)return;at=Date.now();
+    const c={time:t,open:m.k[1],high:m.k[2],low:m.k[3],close:m.k[4],volume:m.k[5]||(t===last.time?last.volume:0),lv:1};
+    if(t===last.time){c.volume=Math.max(c.volume,0)||last.volume;cache[cache.length-1]=c;if(base.length&&base.at(-1).time===t)base[base.length-1]=c;}
+    else{cache.push(c);base.push(c);if(cache.length>6500)cache.shift();setTimeout(()=>{restAt=Date.now();load(false);},1200);}
+    byTime.set(t,c);
+    const w=cache.slice(-260),md=mainData(w),vd=volData(w),i=md.length-1;
+    try{glide(md[i],vd[i]);const ma=smaVol(w,P.maLen);mSeries.update(ma[i]);
+      if(rSeries){const rs=rsiData(w,P.rsiLen);rSeries.update(rs[i]);rsiMap.set(t,rs[i].value);}}catch{}
+    lastTime=t;head();legend(null);}
+  return{open,close,sub,fresh,on,keep};
+})();
+
 window.NvxTV={
   show(){root=$("cx");if(!root)return;isOpen=true;
     if(!root.firstChild)skeleton();
@@ -491,9 +526,9 @@ window.NvxTV={
     paintIvs();buildCharts();fit();load(true);loadSnap();renderWL();
     document.querySelectorAll("#tv-sc [data-sc]").forEach(b=>b.classList.toggle("on",+b.dataset.sc===P.scale&&P.scale!==0));
     applyLook(false);
-    clearInterval(timer);timer=setInterval(()=>{if(!document.hidden){load(false);loadSnap();}},5000);
+    LIVE.open();clearInterval(timer);timer=setInterval(()=>{if(!document.hidden){if(!LIVE.fresh()||Date.now()-restAt>20000){restAt=Date.now();load(false);}loadSnap();}},5000);
     clearInterval(tick);tick=setInterval(countdown,250);setTimeout(fit,200);},
-  hide(){isOpen=false;clearInterval(timer);clearInterval(tick);timer=tick=null;token++;closePop();destroyCharts();},
+  hide(){isOpen=false;LIVE.close();clearInterval(timer);clearInterval(tick);timer=tick=null;token++;closePop();destroyCharts();},
   open(sym,iv){if(iv&&IVS.includes(iv)){P.iv=iv;}P.sym=norm(sym)||P.sym;save();if(typeof window.NvxSetTab==="function")window.NvxSetTab("chart");}
 };
 })();

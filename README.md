@@ -34,7 +34,7 @@ npm start
 - **New-coin sound**: the server re-reads the MEXC listing every `UNIVERSE_REFRESH_MS` (default 120000) and pushes a `newcoin` event when a symbol appears that it has not seen before; the page plays a chime and shows a toast. Toggle with the 🔊 button. Browsers only allow audio after the first tap on the page.
 
 ## Optional tuning variables
-`SCREENER_MAX_COINS` (`all` by default; the old `SCREENER_COINS` cap is ignored), `SCREENER_MIN_VOLUME` (24h USDT volume floor, default 0), `MEXC_RATE`, `SCREENER_1M_COINS`, `SCREENER_5M_COINS`, `UNIVERSE_REFRESH_MS`, `MEXC_REST_URL`, `MEXC_FUTURES_URL`, `MEXC_FUT_RATE`, `FLOW_RATE` (DEPTH tab sweep rate, default 2 req/s).
+`SCREENER_MAX_COINS` (`all` by default; the old `SCREENER_COINS` cap is ignored), `SCREENER_MIN_VOLUME` (24h USDT volume floor, default 0), `MEXC_RATE`, `SCREENER_1M_COINS`, `SCREENER_5M_COINS`, `UNIVERSE_REFRESH_MS`, `MEXC_REST_URL`, `MEXC_FUTURES_URL`, `MEXC_FUT_RATE`, `FLOW_RATE` (DEPTH tab sweep rate, default 2 req/s), `FLOW_OFF=1` (disable the DEPTH sweep), `MEXC_FUTURES_WS` (override the live candle socket URL).
 
 ## Alerts and the installable web app
 Alerts are rules you create in the **Alerts** panel (PIN protected) and are evaluated on the server, so they fire while your phone is locked:
@@ -129,3 +129,11 @@ All of these are decision aids, not financial advice.
 - **Golden list**: a coin that alerts again jumps back to the top (NEW / RE-ALERT badges), the first alert time stays visible with the last alert under it.
 - **Daily gainers scorecard** (`gainers.js`, `/api/gainers`): records the day's top futures gainers (day resets 9 PM Pakistan time) and compares them with the alerts: EARLY / MID / LATE / HELD BACK / MISSED, with how much of the move was already done at the first alert. "Why?" opens the checker for that coin.
 - **Stocks / forex excluded**: MEXC lists tokenized stock perpetuals (…STOCK) and forex contracts next to crypto; they are left out of the screener, Pump Lab and alerts (match by name ending in STOCK or an exact fiat code). Real coins and brand-new listings are untouched. `SCREENER_EXCLUDE=NAME1,NAME2` adds more; `/api/health` lists what is excluded. New futures listings are picked up within one universe refresh.
+
+
+## Speed / live chart
+
+- **Live candle**: the chart connects to `/live` (server relay of the MEXC futures `sub.kline` socket, one upstream socket per symbol+interval, closed 30 s after the last viewer leaves). The open candle moves tick by tick; REST only reconciles every ~20 s and at each new bar. If the socket is unavailable the chart falls back to polling.
+- **Priority lane**: chart requests skip the background backlog (backfill, flow sweep) in the pacer; DEPTH only uses idle slots.
+- **Incremental refresh**: after the first 500 candles only the last 40 are fetched; the last good candles are served if the exchange hiccups.
+- **gzip** for `/api/*` JSON; `/api/health` shows `loopLagMs`, `pacer` backlog and `live` stats.
