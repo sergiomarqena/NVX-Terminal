@@ -1,7 +1,7 @@
 /* Chart tab: a full-size TradingView-style chart (TradingView Lightweight Charts) with a customisable theme.
    - any coin (search or watchlist), 1m–1w, candles / hollow / Heikin Ashi / bars / line / area
    - volume + volume MA, RSI pane (resizable), your alert marks (green sent, grey held back) and first-alert line
-   - drawing tools: horizontal line, trend line (saved per coin in this browser)
+   - drawing tools (tvdraw.js): line, trend, Fib retracement / extension, box, long / short forecast, glow (saved per coin in this browser)
    - theme: presets + every colour editable, saved on this device; export / import as text
    Candles come from /api/klines (shared server cache); nothing here is sent anywhere. */
 (()=>{
@@ -21,7 +21,7 @@ const PRESETS={
 };
 const SITE={v2:{...PRESETS.night,name:"Site",bg:"#03080b",grid:"#0a181e",text:"#7fb4c0",up:"#2df5a1",down:"#ff4d6d",cross:"#3df2ff",ma:"#ffb347",rsi:"#3df2ff",border:"#17353d"},dark:PRESETS.night,glass:{...PRESETS.night,name:"Site",bg:"#0a1220",grid:"#16233b",text:"#a7b8d2",border:"#28395a"},light:{...PRESETS.tvlight,name:"Site"}};
 const COLKEYS=[["bg","Background"],["grid","Grid"],["text","Text"],["up","Up candle"],["down","Down candle"],["cross","Crosshair"],["ma","Volume MA"],["rsi","RSI line"]];
-const DEF={sym:"BTCUSDT",iv:"15m",type:"candles",preset:"night",over:{},gridV:true,gridH:true,wm:true,fs:11,volOn:true,volOp:30,maOn:true,maLen:20,rsiOn:true,rsiLen:14,rsiHi:70,rsiLo:30,rsiH:150,marks:true,scale:0,magnet:false,utc:false,wl:true,wlTab:"gold",draw:{},dcol:"#ffd75e",nxOb:false,nxZ:true,nxS:true,nxG:true};
+const DEF={sym:"BTCUSDT",iv:"15m",type:"candles",preset:"night",over:{},gridV:true,gridH:true,wm:true,fs:11,volOn:true,volOp:30,maOn:true,maLen:20,rsiOn:true,rsiLen:14,rsiHi:70,rsiLo:30,rsiH:150,marks:true,scale:0,magnet:false,utc:false,wl:true,wlTab:"gold",draw:{},dcol:"#ffd75e",dglow:false,nxOb:false,nxZ:true,nxS:true,nxG:true};
 let P={...DEF};
 try{const s=JSON.parse(localStorage.getItem("nvx-tv")||"null");if(s&&typeof s==="object")P={...DEF,...s,over:{...(s.over||{})},draw:{...(s.draw||{})}};}catch{}
 const save=()=>{try{localStorage.setItem("nvx-tv",JSON.stringify(P));}catch{}};
@@ -105,7 +105,7 @@ function glide(tm,tv){
   requestAnimationFrame(step);
 }
 function clearHLines(){for(const l of hLines){try{priceChart.removeSeries(l);}catch{}}hLines=[];}
-function destroyCharts(){gl++;shown=null;for(const c of[priceChart,rsiChart]){try{c&&c.remove();}catch{}}priceChart=rsiChart=main=vSeries=mSeries=rSeries=null;hLines=[];drawRefs=[];lastTime=0;}
+function destroyCharts(){if(window.NvxDW)NvxDW.detach();gl++;shown=null;for(const c of[priceChart,rsiChart]){try{c&&c.remove();}catch{}}priceChart=rsiChart=main=vSeries=mSeries=rSeries=null;hLines=[];drawRefs=[];lastTime=0;}
 
 /* ---------- data ---------- */
 function msg(t){const m=$("tv-msg");if(m){m.textContent=t||"";m.style.display=t?"flex":"none";}}
@@ -216,28 +216,11 @@ const addDraw=d=>{(P.draw[P.sym]||(P.draw[P.sym]=[])).push(d);};
 const snapT=t=>{if(!cache.length)return t;if(t<=cache[0].time)return cache[0].time;if(t>=cache.at(-1).time)return cache.at(-1).time;let lo=0,hi=cache.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(cache[m].time<=t)lo=m;else hi=m-1;}return cache[lo].time;};
 function renderDrawings(){
   for(const r of drawRefs){try{r.kind==="h"?main.removePriceLine(r.ref):priceChart.removeSeries(r.ref);}catch{}}drawRefs=[];if(!main)return;
-  for(const d of mine()){
-    try{
-      if(d.k==="h")drawRefs.push({kind:"h",ref:main.createPriceLine({price:d.p,color:d.c,lineWidth:1,lineStyle:2,axisLabelVisible:true,title:""})});
-      else if(d.k==="t"){const a=snapT(d.a.t),b=snapT(d.b.t);if(a===b)continue;const s=priceChart.addLineSeries({color:d.c,lineWidth:2,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});s.setData(a<b?[{time:a,value:d.a.p},{time:b,value:d.b.p}]:[{time:b,value:d.b.p},{time:a,value:d.a.p}]);drawRefs.push({kind:"t",ref:s});}
-    }catch{}
-  }
+  if(window.NvxDW)NvxDW.sync();   /* every drawing is painted by tvdraw.js on its own canvas */
   const b=$("tv-dn");if(b)b.textContent=mine().length||"";
 }
-function setTool(t){tool=tool===t?null:t;pending=null;document.querySelectorAll("#tv-tools [data-tool]").forEach(b=>b.classList.toggle("on",b.dataset.tool===tool));
-  const h=$("tv-hint");if(h){h.textContent=tool==="h"?"Click where the line should go · Esc to cancel":tool==="t"?"Click the first point of the trend line · Esc to cancel":"";h.style.display=tool?"block":"none";}
-  const pc=$("tv-price-c");if(pc)pc.style.cursor=tool?"crosshair":"";}
-function onClick(p){
-  if(!tool||!p.point||!main)return;
-  const price=main.coordinateToPrice(p.point.y);if(price==null)return;
-  if(tool==="h"){addDraw({k:"h",p:price,c:P.dcol,id:Date.now()});save();renderDrawings();setTool(null);return;}
-  if(tool==="t"){
-    const lg=priceChart.timeScale().coordinateToLogical(p.point.x);if(lg==null)return;const idx=Math.max(0,Math.min(cache.length-1,Math.round(lg))),pt={t:cache[idx].time,p:price};
-    if(!pending){pending=pt;const h=$("tv-hint");if(h)h.textContent="Now click the second point · Esc to cancel";return;}
-    if(pt.t===pending.t){pt.t=cache[Math.min(cache.length-1,idx+1)].time;}
-    addDraw({k:"t",a:pending,b:pt,c:P.dcol,id:Date.now()});save();renderDrawings();setTool(null);
-  }
-}
+function setTool(t){if(window.NvxDW)NvxDW.setTool(t);}
+function onClick(){}   /* clicks are handled by the drawing layer */
 
 
 /* ---------- NEXTRA order-block layer: zones, sweeps, what the rules would have traded, and where the next signal could come from ---------- */
@@ -334,8 +317,7 @@ function popIndicators(){return'<h4>Indicators</h4>'+chk("tp-vol",P.volOn,"Volum
   chk("tp-mk",P.marks,"Your alert marks (green = sent, grey = held back) and first-alert line")+
   '<h4>NEXTRA order blocks</h4>'+chk("tp-nx",P.nxOb,"NEXTRA OB layer (BTC, ETH, SOL, BNB, XRP, DOGE, gold · 15m / 1h / 4h / 1d)")+
   '<div class="tv-row sub"><span>Show</span></div>'+chk("tp-nxz",P.nxZ,"Demand / supply zones (FRESH · RETESTED · MAJOR)")+chk("tp-nxs",P.nxS,"Liquidity sweeps")+chk("tp-nxg",P.nxG,"Signals the rules would have taken, with how they ended")+'<p class="muted">Top-left box = where the next BUY / SELL signal can come from. A signal fires on the candle that closes back out of a zone.</p>';}
-function popDraw(){const l=mine();return'<h4>Drawings on '+esc(P.sym.replace(/USDT$/,""))+'</h4><div class="tv-row"><span>New drawing colour</span><input type="color" id="tp-dc" value="'+P.dcol+'"></div>'+
-  (l.length?'<ul class="tv-dl">'+l.map((d,i)=>'<li><span class="sw" style="background:'+d.c+'"></span>'+(d.k==="h"?"Horizontal line · "+fmtP(d.p):"Trend line · "+fmtP(d.a.p)+" → "+fmtP(d.b.p))+'<button class="x" data-del="'+i+'" title="Delete">×</button></li>').join("")+'</ul><button class="btn" id="tp-dclear">Clear all on this coin</button>':'<p class="muted">Nothing drawn yet. Use the ─ and ╱ tools on the left of the chart.</p>');}
+function popDraw(){return'<h4>Drawings on '+esc(P.sym.replace(/USDT$/,""))+'</h4>'+(window.NvxDW?NvxDW.popHtml():'');}
 function popSet(){return'<h4>Chart settings</h4>'+
   '<div class="tv-row"><span>Price scale</span><select id="tp-sc"><option value="0">Normal</option><option value="1">Logarithmic</option><option value="2">Percentage</option><option value="3">Indexed to 100</option></select></div>'+
   chk("tp-mg",P.magnet,"Magnet crosshair (snaps to the candle)")+chk("tp-utc",P.utc,"Show time in UTC (off = your local time)")+
@@ -394,8 +376,10 @@ function wirePop(k){
   }
   if(k==="draw"){
     on("tp-dc","input",e=>{P.dcol=e.target.value;save();});
-    document.querySelectorAll("#tv-pop [data-del]").forEach(b=>b.onclick=()=>{(P.draw[P.sym]||[]).splice(+b.dataset.del,1);save();renderDrawings();openPopRefresh();});
-    on("tp-dclear","click",()=>{P.draw[P.sym]=[];save();renderDrawings();openPopRefresh();});
+    on("tp-dg","change",e=>{P.dglow=e.target.checked;save();});
+    document.querySelectorAll("#tv-pop [data-pick]").forEach(b=>b.onclick=()=>{NvxDW.select(+b.dataset.pick);});
+    document.querySelectorAll("#tv-pop [data-del]").forEach(b=>b.onclick=()=>{const l=P.draw[P.sym]||[],d=l[+b.dataset.del];if(d)NvxDW.remove(d.id);openPopRefresh();});
+    on("tp-dclear","click",()=>{P.draw[P.sym]=[];save();NvxDW.select(null);NvxDW.bump();NvxDW.count();openPopRefresh();});
   }
   if(k==="set"){
     g("tp-sc").value=String(P.scale);g("tp-ty").value=P.type;
@@ -450,7 +434,7 @@ function fit(){const b=$("tv-body");if(!b)return;const r=b.getBoundingClientRect
   b.style.height=Math.max(innerWidth<700?420:480,innerHeight-(fs?r.top:Math.max(r.top,0))-(fs?10:18))+"px";}
 function screenshot(){
   if(!priceChart)return;try{const a=priceChart.takeScreenshot(),b=rsiChart?rsiChart.takeScreenshot():null,cv=document.createElement("canvas");cv.width=a.width;cv.height=a.height+(b?b.height:0);
-    const x=cv.getContext("2d");x.drawImage(a,0,0);if(b)x.drawImage(b,0,a.height);
+    const x=cv.getContext("2d");x.drawImage(a,0,0);{const dw=$("tv-dw");if(dw&&dw.width>0)x.drawImage(dw,0,0,a.width,a.height);}if(b)x.drawImage(b,0,a.height);
     cv.toBlob(bl=>{const u=URL.createObjectURL(bl),l=document.createElement("a");l.href=u;l.download=P.sym+"-"+P.iv+".png";l.click();setTimeout(()=>URL.revokeObjectURL(u),2000);});}catch{msg("Could not save the picture in this browser.");setTimeout(()=>msg(""),2500);}}
 function fullscreen(){try{if(document.fullscreenElement)document.exitFullscreen();else (root.requestFullscreen||root.webkitRequestFullscreen).call(root);}catch{root.classList.toggle("tv-fs");}setTimeout(fit,150);}
 
@@ -461,7 +445,7 @@ function skeleton(){
     '<button data-pop="ind">ƒ Indicators</button><button data-pop="draw">✎ Drawings <b id="tv-dn"></b></button><button data-pop="theme">🎨 Theme</button><button data-pop="set" title="Settings">⚙</button>'+
     '<button id="tv-shot" title="Save the chart as a picture">📷</button><button id="tv-fs" title="Full screen">⛶</button><button id="tv-wlb" title="Coin list">☰</button></div>'+
     '<div class="tv-pop" id="tv-pop" hidden></div>'+
-    '<div class="tv-body wl-on" id="tv-body"><div class="tv-tools" id="tv-tools"><button data-tool="h" title="Horizontal line">─</button><button data-tool="t" title="Trend line">╱</button><button id="tv-fit" title="Fit all candles / reset view">⤢</button></div>'+
+    '<div class="tv-body wl-on" id="tv-body"><div class="tv-tools" id="tv-tools"><button data-tool="h" title="Horizontal line">─</button><button data-tool="t" title="Trend line">╱</button><button data-tool="fib" title="Fib retracement" class="tx">Fib</button><button data-tool="fx" title="Fib extension (3 points)" class="tx">FX</button><button data-tool="box" title="Box">▭</button><button data-tool="long" title="Long forecast (entry, stop, target)" class="lg">▲</button><button data-tool="short" title="Short forecast (entry, stop, target)" class="sh">▼</button><button id="tv-fit" title="Fit all candles / reset view">⤢</button></div>'+
     '<div class="tv-main"><div class="tv-leg" id="tv-leg"></div><div class="tv-hint" id="tv-hint" style="display:none"></div><div id="tv-price-c" class="tv-pc"></div><div class="tv-split" id="tv-split" title="Drag to resize the RSI pane"></div><div id="tv-rsi-c" class="tv-rc"></div>'+
     '<div class="tv-sc" id="tv-sc"><button data-sc="0" title="Auto-fit the price scale">Auto</button><button data-sc="1" title="Logarithmic price scale">log</button><button data-sc="2" title="Percentage price scale">%</button></div><div class="tv-msg" id="tv-msg" style="display:none"></div></div>'+
     '<aside class="tv-wl" id="tv-wl"><div class="tv-wh"><input id="tv-wq" placeholder="Search coins" autocomplete="off"><button class="tv-wx" id="tv-wx" aria-label="Close list">×</button></div><div class="tv-wt"><button data-wt="gold">Golden ✦</button><button data-wt="gain">Gainers</button><button data-wt="mon" title="Coins MEXC has put on its futures assessment (monitoring) list: still tradeable, but they can be delisted">Monitoring</button><button data-wt="vol">Volume</button><button data-wt="all">All</button></div><div class="tv-wb" id="tv-wl-body"></div></aside></div></div>';
@@ -519,6 +503,7 @@ const LIVE=(()=>{
 
 window.NvxTV={
   show(){root=$("cx");if(!root)return;isOpen=true;
+    if(window.NvxDW)NvxDW.init({get P(){return P;},pc:()=>priceChart,main:()=>main,cache:()=>cache,step:()=>IVSEC[P.iv]||60,save,fmtP});
     if(!root.firstChild)skeleton();
     const want=new URLSearchParams(location.search).get("chart");if(want)P.sym=norm(want);
     $("tv-body").classList.toggle("wl-on",P.wl&&innerWidth>=860);
