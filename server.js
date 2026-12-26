@@ -385,11 +385,11 @@ async function recentTrades(symbol){
   return{source:"MEXC futures trades",rows:rows.map(x=>({t:+x.t,q:(+x.p)*(+x.v)*size,buy:+x.T===1}))};}
 /* order-flow lab (spoof / iceberg suspects, big-order walls): depth + trades of every futures coin, scanned at FLOW_RATE requests/s (2 by default, of the shared 8/s) */
 let flowList=[],flowListAt=0;
-const flow=createFlow({app,logErr,dataDir:DATA_DIR,rate:Math.max(.5,Math.min(5,Number(process.env.FLOW_RATE||2))),ready:()=>Date.now()>=fBackoff&&fNext-Date.now()<1200, /* the order-flow sweep only uses slots nobody is waiting for */
+const flow=createFlow({app,logErr,dataDir:DATA_DIR,rate:Math.max(.5,Math.min(5,Number(process.env.FLOW_RATE||2))),prioReady:()=>Date.now()>=fBackoff,prof:sym=>{const c=state.coins.get(sym);return c?{vol:c.quoteVolume||0,oi:c.openInterest||0,mcap:c.mcap||0}:{};},ready:()=>Date.now()>=fBackoff&&fNext-Date.now()<1200, /* the order-flow sweep only uses slots nobody is waiting for */
   coins:()=>{const t=Date.now();if(t-flowListAt>5000){flowListAt=t;flowList=[...state.coins.values()].filter(c=>c.fsym&&c.price>0).sort((a,b)=>(b.quoteVolume||0)-(a.quoteVolume||0)).map((c,i)=>({sym:c.symbol,b:c.base,p:c.price,chg:c.change24h,vol:c.quoteVolume,rsi:calc(c,"4h"),rank:i}));}return flowList;},
   size:sym=>{const c=state.coins.get(sym);return c&&c.fsym?(contractInfo.get(c.fsym)||{}).size||1:1;},
-  depth:async sym=>{const c=state.coins.get(sym);if(!c||!c.fsym)throw new Error("no futures contract");const d=await futGetP("/api/v1/contract/depth/"+c.fsym+"?limit=50");if(!d||!Array.isArray(d.bids)||!Array.isArray(d.asks))throw new Error("depth: unexpected shape");return d;},
-  deals:async sym=>{const c=state.coins.get(sym);if(!c||!c.fsym)return[];const r=await futGetP("/api/v1/contract/deals/"+c.fsym+"?limit=100");return Array.isArray(r)?r:[];}});
+  depth:async(sym,prio)=>{const c=state.coins.get(sym);if(!c||!c.fsym)throw new Error("no futures contract");const d=await futGetP("/api/v1/contract/depth/"+c.fsym+"?limit=50",!!prio);if(!d||!Array.isArray(d.bids)||!Array.isArray(d.asks))throw new Error("depth: unexpected shape");return d;},
+  deals:async(sym,prio)=>{const c=state.coins.get(sym);if(!c||!c.fsym)return[];const r=await futGetP("/api/v1/contract/deals/"+c.fsym+"?limit=100",!!prio);return Array.isArray(r)?r:[];}});
 setInterval(()=>{for(const c of state.coins.values())if(c.fsym&&c.price>0)flow.tick(c.symbol,c.price);},15000);
 if(process.env.FLOW_OFF!=="1")flow.start();
 const gainers=createGainers({app,coins:()=>state.coins,alerts,logErr});
@@ -405,7 +405,10 @@ const GOLDS=["XAU","XAUT","GOLD"];const OB_ALIAS={XAUUSDT:GOLDS,XAUUSD:GOLDS,XAU
 function obContract(base){const b=String(base||"").toUpperCase().replace(/_?USDT$/,"")||"";for(const x of OB_ALIAS[b]||OB_ALIAS[String(base).toUpperCase()]||[b]){const k=x+"_USDT";if(contractInfo.has(k))return k;}return null;}
 const obFeed={contract:obContract,
   candles:async(base,tf,limit)=>{const k=obContract(base);if(!k)throw new Error("no MEXC futures contract found for "+base);return await fkline(k,tf,limit);},
-  price:base=>{const k=obContract(base);return k?obRaw.get(k)||0:0;}};
+  price:base=>{const k=obContract(base);return k?obRaw.get(k)||0:0;},
+  /* coins on the move now / the most liquid coins (crypto perpetuals only: the screener list has no stocks, fiat or stablecoins) */
+  movers:({n,minMove,minVol})=>[...state.coins.values()].filter(c=>c.fsym&&c.price>0&&(c.quoteVolume||0)>=minVol&&Math.abs(c.change24h||0)>=minMove).sort((a,b)=>Math.abs(b.change24h)-Math.abs(a.change24h)).slice(0,n).map(c=>c.base),
+  liquid:n=>[...state.coins.values()].filter(c=>c.fsym&&c.price>0).sort((a,b)=>(b.quoteVolume||0)-(a.quoteVolume||0)).slice(0,n).map(c=>c.base)};
 const nextra=createNextra({app,ticks:async()=>curSrc==="futures"?await futRows():[],alerts,ctx:nxCtx,logErr,feed:obFeed});
 const pumplab=createPumpLab({app,coins:()=>state.coins,get,rows:fetchRows,trades:recentTrades,klines,alerts,watch:()=>[...alerts.golden().map(g=>g.symbol),...radar.symbols()],ready:()=>state.progress.percent>=100,logErr,isBig:c=>radar.isBig(c)});
 /* one shutdown path: save what is only kept in memory (radar sampling history, OI history), then exit */

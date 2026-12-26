@@ -89,6 +89,7 @@ function rowsOf(d){
   const mid=d.mid,out=[],max=Math.max(1,...d.walls.map(w=>w.usd),...d.ice.map(i=>i.execd)),have=w=>d.walls.some(x=>x.side===w.side&&Math.abs(x.px-w.px)/w.px<.0004);
   for(const w of d.walls)out.push({t:w.flag||"wall",side:w.side,px:w.px,usd:w.usd,dist:w.dist,age:w.age,sus:w.sus,share:w.share,n:w.n,max});
   for(const i of d.ice)if(!have({side:i.side,px:i.px}))out.push({t:"ice",side:i.side,px:i.px,usd:Math.max(i.now,i.vis),exec:i.execd,hid:!(i.now||i.vis),dist:Math.abs(i.px-mid)/mid*100,age:i.age,refills:i.refills,max});
+  for(const l of d.lvls||[])if(!out.some(x=>x.side===l.side&&Math.abs(x.px-l.px)/l.px<.0004)&&out.filter(x=>x.side===l.side&&x.t!=="ghost").length<5)out.push({t:"lvl",side:l.side,px:l.px,usd:l.usd,dist:l.dist,max});
   for(const g of d.ghosts)out.push({t:"ghost",side:g.side,px:g.px,usd:g.usd,dist:Math.abs(g.px-mid)/mid*100,age:(d.at-g.t)/1000,score:g.score,id:g.id,max});
   return out;
 }
@@ -106,9 +107,9 @@ function ladder(box,d,big){
   const B=box.querySelector(".bs")||box.appendChild(Object.assign(document.createElement("div"),{className:"bs"}));
   const cls=r=>"dx-r "+r.side+" "+r.t;
   sync(A,asks,rowKey,rowHtml,cls);sync(B,bids,rowKey,rowHtml,cls);
-  M.innerHTML='<b class="'+(d.price>=lastPrice?"up":"dn")+'">'+fp(d.mid)+'</b><small>spread '+d.spread+'% · '+(asks.length+bids.length?"big orders within 5%":"no big orders within 5%")+'</small>';
-  if(!asks.length)A.innerHTML='<p class="dx-empty">no big sell orders</p>';else A.querySelectorAll(".dx-empty").forEach(x=>x.remove());
-  if(!bids.length)B.innerHTML='<p class="dx-empty">no big buy orders</p>';else B.querySelectorAll(".dx-empty").forEach(x=>x.remove());
+  M.innerHTML='<b class="'+(d.price>=lastPrice?"up":"dn")+'">'+fp(d.mid)+'</b><small>'+(d.spread==null?"one-sided book":"spread "+d.spread+"%")+' · '+(d.tier?d.tier+"-cap · ":"")+(d.thin?"thin book":"big orders")+'</small>';
+  if(!asks.length)A.innerHTML='<p class="dx-empty">no resting sell orders</p>';else A.querySelectorAll(".dx-empty").forEach(x=>x.remove());
+  if(!bids.length)B.innerHTML='<p class="dx-empty">no resting buy orders</p>';else B.querySelectorAll(".dx-empty").forEach(x=>x.remove());
 }
 function powerHtml(p){
   if(!p)return"";const b=p.adj,s=100-b,fk=p.susBid+p.susAsk,hid=p.hidBid+p.hidAsk;
@@ -117,7 +118,7 @@ function powerHtml(p){
 }
 function drawBook(){
   const w=$("dx-book"),d=cur;if(!d)return;
-  if(d.warming){w.innerHTML='<h3 class="dx-h"><i></i>ORDERBOOK <small>'+esc(d.base)+'</small></h3><p class="dx-empty">Reading the first depth snapshot of '+esc(d.base)+'…</p>';return;}
+  if(d.warming){w.innerHTML='<h3 class="dx-h"><i></i>ORDERBOOK <small>'+esc(d.base)+'</small></h3><p class="dx-empty">'+(d.err?'Depth of '+esc(d.base)+' is not available right now ('+esc(d.err)+'). Retrying…':'Reading the first depth snapshot of '+esc(d.base)+'…')+'</p>';return;}
   if(!w.querySelector(".dx-lad")){w.innerHTML='<div class="dx-bh"></div><div id="dx-pwr"></div><div class="dx-lad" id="dx-lad"></div><div class="dx-bf"></div>';w.classList.add("on");}
   const live=d.age<6;
   w.querySelector(".dx-bh").innerHTML='<h3 class="dx-h"><i></i>ORDERBOOK · BIG ORDERS</h3><div class="ttl"><b>'+esc(d.base)+'<small>/USDT</small></b><em class="'+((d.chg||0)>=0?"up":"dn")+'">'+(d.chg>=0?"+":"")+(d.chg||0).toFixed(2)+'%</em><span class="lv '+(live?"on":"")+'"><i></i>'+(live?"LIVE":"STALE "+ago(d.age))+'</span></div>';
