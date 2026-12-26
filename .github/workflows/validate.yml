@@ -18,6 +18,9 @@ jobs:
       - run: node --check public/chart.js
       - run: node --check public/sound.js
       - run: node --check live.js
+      - run: node --check public/tvdraw.js
+      - run: node --check public/tvstudy.js
+      - run: node --check public/tvsnow.js
       - run: node --check alerts.js
       - run: node --check mcap.js
       - run: node --check buyzone.js

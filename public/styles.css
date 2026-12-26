@@ -384,3 +384,17 @@ th,.gz-table thead th{background:#121720!important}.gz-tabs{background:rgba(8,10
 .tv-de input[type=color]::-webkit-color-swatch{border:1px solid #2c3a52;border-radius:4px}.tv-de input[type=color]::-webkit-color-swatch-wrapper{padding:0}
 .tv-st{position:absolute;left:0;top:0;z-index:4;pointer-events:none}
 .tv-vfn{position:absolute;z-index:7;left:8px;top:30px;max-width:78%;padding:5px 10px;border-radius:8px;background:rgba(10,14,22,.82);border:1px solid #2c3a52;color:#9fb0c7;font-size:11px;line-height:1.35;pointer-events:none}.tv-vfn b{color:#3df2ff;letter-spacing:.5px}
+.tv-snow{position:absolute;left:0;top:0;z-index:3;pointer-events:none}
+#tv-ice.on{background:rgba(160,225,255,.2);border-color:#7fd3ff;color:#bff0ff;box-shadow:0 0 10px rgba(127,211,255,.45)}
+.tv-gift{vertical-align:-3px;margin-right:4px;filter:drop-shadow(0 0 3px rgba(255,90,95,.6))}
+/* Snow & Ice: frosted panels, pumping coins frosty, dumping coins wet */
+.tv-ice .tv-bar,.tv-ice .tv-wl,.tv-ice .tv-tools{background:linear-gradient(180deg,rgba(150,215,255,.10),rgba(60,120,190,.05));backdrop-filter:blur(6px)}
+.tv-ice .tv-bar{border-color:rgba(150,215,255,.35);box-shadow:0 0 0 1px rgba(200,240,255,.05) inset,0 0 22px rgba(120,200,255,.08)}
+.tv-ice .tv-wr.pu{background:linear-gradient(90deg,rgba(210,246,255,.16),rgba(210,246,255,.03));border-left:2px solid #e8fbff;box-shadow:inset 0 0 14px rgba(220,248,255,.10);position:relative}
+.tv-ice .tv-wr.pu::after{content:"❄";position:absolute;right:46px;top:50%;transform:translateY(-50%);font-size:11px;color:#e8fbff;opacity:.8;text-shadow:0 0 6px #aee9ff;animation:tvTwinkle 2.4s ease-in-out infinite}
+.tv-ice .tv-wr.pd{background:linear-gradient(90deg,rgba(47,120,255,.20),rgba(47,120,255,.03));border-left:2px solid #2f78ff;position:relative;overflow:hidden}
+.tv-ice .tv-wr.pd::after{content:"";position:absolute;right:50px;top:-6px;width:5px;height:8px;border-radius:50% 50% 50% 50%/60% 60% 40% 40%;background:rgba(130,190,255,.85);animation:tvDrip 2.2s ease-in infinite}
+.tv-ice .tv-wr.pd:nth-child(2n)::after{animation-delay:.9s;right:70px}
+@keyframes tvTwinkle{0%,100%{opacity:.35;transform:translateY(-50%) scale(.8)}50%{opacity:1;transform:translateY(-50%) scale(1.15)}}
+@keyframes tvDrip{0%{transform:translateY(0);opacity:0}15%{opacity:1}100%{transform:translateY(40px);opacity:0}}
+@media (prefers-reduced-motion:reduce){.tv-ice .tv-wr::after{animation:none!important}}

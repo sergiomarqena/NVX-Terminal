@@ -137,3 +137,12 @@ All of these are decision aids, not financial advice.
 - **Priority lane**: chart requests skip the background backlog (backfill, flow sweep) in the pacer; DEPTH only uses idle slots.
 - **Incremental refresh**: after the first 500 candles only the last 40 are fetched; the last good candles are served if the exchange hiccups.
 - **gzip** for `/api/*` JSON; `/api/health` shows `loopLagMs`, `pacer` backlog and `live` stats.
+
+## Chart tools
+
+- **Drawings** (`public/tvdraw.js`): horizontal line, trend line, Fib retracement, Fib extension (3 points), box, Long / Short forecast (entry, stop, target, R:R and whether the candles since hit target or stop). Click a drawing to select it, drag its round handles, change colour / thickness / glow / extend, Delete removes it. Saved per coin in the browser.
+- **Studies** (`public/tvstudy.js`): volume profile (POC, value area, high / low volume nodes), TPO per UTC day (30-minute letters, POC, value area, initial balance), sessions (Asia / London / New York, UTC) with untouched session highs / lows and previous day high / low, delta volume bars. MEXC candles carry no buy / sell split, so delta and the buy / sell halves of the profile are estimated from where each candle closed.
+- **Volume Flow** chart type: candles of cumulative flow = estimated buy-sell volume + the order-book pressure the server records every minute (`/api/flow/imb`, kept 12 h, saved to `flow-imb.json`). MEXC has no order-book history, so the book part exists only for the time the server has watched a coin.
+- **Snow & Ice** theme (`public/tvsnow.js`, the ❄ button): frozen glass candles, snowfall when the coin pumps, water drops with ripples when it dumps, frosty / wet watchlist rows, a gift icon on Golden coins.
+- **Order flow bars**: spoof / iceberg size bars scale with the coin's volume, open interest and market cap (mega / large / mid / small tier).
+- **NEXTRA** also reads the coins that are moving now (`obMovers`, `obMoverN`, `obMoverMove`, `obMoverVol`) and its pause rule is backtested on the most liquid alts too (`obBtAlts`).
