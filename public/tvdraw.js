@@ -21,7 +21,8 @@ function lg(t){const cs=I.cache(),n=cs.length,s=I.step();if(!n)return null;
 function tOf(l){const cs=I.cache(),n=cs.length,s=I.step();if(!n)return 0;
   if(l>=n-1)return cs[n-1].time+Math.round(l-(n-1))*s;if(l<=0)return cs[0].time+Math.round(l)*s;
   const i=Math.round(l);return cs[Math.max(0,Math.min(n-1,i))].time;}
-const X=t=>{const l=lg(t);if(l==null)return null;try{const v=I.pc().timeScale().logicalToCoordinate(l);return num(v)?v:null;}catch{return null;}};
+const rawX=i=>{try{const v=I.pc().timeScale().logicalToCoordinate(i);return num(v)?v:null;}catch{return null;}};
+const X=t=>{const l=lg(t);if(l==null)return null;const f=Math.floor(l);if(f===l)return rawX(l);const a=rawX(f),b=rawX(f+1);return a==null||b==null?null:a+(l-f)*(b-a);};   /* logicalToCoordinate misbehaves on fractions */
 const Y=p=>{try{const v=I.main().priceToCoordinate(p);return num(v)?v:null;}catch{return null;}};
 const unY=y=>{try{return I.main().coordinateToPrice(y);}catch{return null;}};
 function pointAt(x,y){

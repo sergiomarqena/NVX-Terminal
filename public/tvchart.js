@@ -21,7 +21,7 @@ const PRESETS={
 };
 const SITE={v2:{...PRESETS.night,name:"Site",bg:"#03080b",grid:"#0a181e",text:"#7fb4c0",up:"#2df5a1",down:"#ff4d6d",cross:"#3df2ff",ma:"#ffb347",rsi:"#3df2ff",border:"#17353d"},dark:PRESETS.night,glass:{...PRESETS.night,name:"Site",bg:"#0a1220",grid:"#16233b",text:"#a7b8d2",border:"#28395a"},light:{...PRESETS.tvlight,name:"Site"}};
 const COLKEYS=[["bg","Background"],["grid","Grid"],["text","Text"],["up","Up candle"],["down","Down candle"],["cross","Crosshair"],["ma","Volume MA"],["rsi","RSI line"]];
-const DEF={sym:"BTCUSDT",iv:"15m",type:"candles",preset:"night",over:{},gridV:true,gridH:true,wm:true,fs:11,volOn:true,volOp:30,maOn:true,maLen:20,rsiOn:true,rsiLen:14,rsiHi:70,rsiLo:30,rsiH:150,marks:true,scale:0,magnet:false,utc:false,wl:true,wlTab:"gold",draw:{},dcol:"#ffd75e",dglow:false,nxOb:false,nxZ:true,nxS:true,nxG:true};
+const DEF={sym:"BTCUSDT",iv:"15m",type:"candles",preset:"night",over:{},gridV:true,gridH:true,wm:true,fs:11,volOn:true,volOp:30,maOn:true,maLen:20,rsiOn:true,rsiLen:14,rsiHi:70,rsiLo:30,rsiH:150,marks:true,scale:0,magnet:false,utc:false,wl:true,wlTab:"gold",draw:{},dcol:"#ffd75e",dglow:false,vpOn:false,vpRows:48,vpW:24,vpVA:70,vpSide:"left",vpDelta:false,tpoOn:false,sesOn:false,volMode:"vol",nxOb:false,nxZ:true,nxS:true,nxG:true};
 let P={...DEF};
 try{const s=JSON.parse(localStorage.getItem("nvx-tv")||"null");if(s&&typeof s==="object")P={...DEF,...s,over:{...(s.over||{})},draw:{...(s.draw||{})}};}catch{}
 const save=()=>{try{localStorage.setItem("nvx-tv",JSON.stringify(P));}catch{}};
@@ -39,10 +39,13 @@ let xs=false,rsiMap=new Map(),cache=[],byTime=new Map(),lastTime=0,hits=[],hitsS
 function rsiData(cs,n){const out=cs.map(c=>({time:c.time}));if(cs.length<=n)return out;let g=0,l=0;for(let i=1;i<=n;i++){const d=cs[i].close-cs[i-1].close;g+=Math.max(d,0);l+=Math.max(-d,0);}g/=n;l/=n;
   const val=()=>l===0?(g===0?50:100):100-100/(1+g/l);out[n].value=val();
   for(let i=n+1;i<cs.length;i++){const d=cs[i].close-cs[i-1].close;g=(g*(n-1)+Math.max(d,0))/n;l=(l*(n-1)+Math.max(-d,0))/n;out[i].value=val();}return out;}
-function smaVol(cs,len){let sum=0;return cs.map((c,i)=>{sum+=c.volume;if(i>=len)sum-=cs[i-len].volume;return i>=len-1?{time:c.time,value:sum/len}:{time:c.time};});}
+/* estimated buy - sell volume of a candle, from where it closed inside its range (the exchange candles carry no trade split) */
+const dlt=x=>{const r=x.high-x.low;return r>0?x.volume*(((x.close-x.low)-(x.high-x.close))/r):0;};
+const vOf=c=>P.volMode==="delta"?dlt(c):c.volume;
+function smaVol(cs,len){let sum=0;return cs.map((c,i)=>{sum+=vOf(c);if(i>=len)sum-=vOf(cs[i-len]);return i>=len-1?{time:c.time,value:sum/len}:{time:c.time};});}
 function haData(cs){let po=0,pc=0;return cs.map((c,i)=>{const cl=(c.open+c.high+c.low+c.close)/4,op=i?(po+pc)/2:(c.open+c.close)/2;po=op;pc=cl;return{time:c.time,open:op,high:Math.max(c.high,op,cl),low:Math.min(c.low,op,cl),close:cl};});}
 const mainData=cs=>P.type==="ha"?haData(cs):P.type==="line"||P.type==="area"?cs.map(c=>({time:c.time,value:c.close})):cs.map(c=>({time:c.time,open:c.open,high:c.high,low:c.low,close:c.close}));
-const volData=cs=>{const c=colors(),a=(P.volOp/100).toFixed(2);return cs.map(x=>({time:x.time,value:x.volume,color:rgba(x.close>=x.open?c.up:c.down,a)}));};
+const volData=cs=>{const c=colors(),a=(P.volOp/100).toFixed(2);if(P.volMode==="delta")return cs.map(x=>{const d=dlt(x);return{time:x.time,value:d,color:rgba(d>=0?c.up:c.down,a)};});return cs.map(x=>({time:x.time,value:x.volume,color:rgba(x.close>=x.open?c.up:c.down,a)}));};
 
 /* ---------- chart construction ---------- */
 const fmtTime=t=>new Date(t*1000).toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false,...(P.utc?{timeZone:"UTC"}:{})})+(P.utc?" UTC":"");
@@ -105,7 +108,7 @@ function glide(tm,tv){
   requestAnimationFrame(step);
 }
 function clearHLines(){for(const l of hLines){try{priceChart.removeSeries(l);}catch{}}hLines=[];}
-function destroyCharts(){if(window.NvxDW)NvxDW.detach();gl++;shown=null;for(const c of[priceChart,rsiChart]){try{c&&c.remove();}catch{}}priceChart=rsiChart=main=vSeries=mSeries=rSeries=null;hLines=[];drawRefs=[];lastTime=0;}
+function destroyCharts(){if(window.NvxDW)NvxDW.detach();if(window.NvxST)NvxST.detach();gl++;shown=null;for(const c of[priceChart,rsiChart]){try{c&&c.remove();}catch{}}priceChart=rsiChart=main=vSeries=mSeries=rSeries=null;hLines=[];drawRefs=[];lastTime=0;}
 
 /* ---------- data ---------- */
 function msg(t){const m=$("tv-msg");if(m){m.textContent=t||"";m.style.display=t?"flex":"none";}}
@@ -172,7 +175,7 @@ function legend(t){
   const el=$("tv-leg");if(!el||!cache.length)return;const c=(t&&byTime.get(t))||cache.at(-1),i=cache.indexOf(c),prev=i>0?cache[i-1].close:c.open,ch=(c.close-prev)/prev*100,col=c.close>=c.open?"up":"dn";
   const m=cache.length>=P.maLen?smaVol(cache.slice(Math.max(0,i-P.maLen+1),i+1),P.maLen).pop():null;
   el.innerHTML='<b>'+esc(P.sym.replace(/USDT$/,""))+'/USDT</b> · '+P.iv+' · MEXC<span class="'+col+'"> O <i>'+fmtP(c.open)+'</i> H <i>'+fmtP(c.high)+'</i> L <i>'+fmtP(c.low)+'</i> C <i>'+fmtP(c.close)+'</i> <i>'+(ch>=0?"+":"")+ch.toFixed(2)+'%</i></span>'+
-    '<span class="v"> Vol <i>'+kfmt(c.volume)+'</i>'+(m&&m.value&&P.volOn&&P.maOn?' · MA <i>'+kfmt(m.value)+'</i>':'')+'</span><span class="cd" id="tv-cd"></span>';
+    '<span class="v">'+(P.volMode==="delta"?' Δ vol <i>'+(dlt(c)>=0?"+":"−")+kfmt(Math.abs(dlt(c)))+'</i>':' Vol <i>'+kfmt(c.volume)+'</i>')+(m&&m.value&&P.volOn&&P.maOn?' · MA <i>'+kfmt(m.value)+'</i>':'')+'</span><span class="cd" id="tv-cd"></span>';
   countdown();
 }
 function cdLabel(){
@@ -216,6 +219,7 @@ const addDraw=d=>{(P.draw[P.sym]||(P.draw[P.sym]=[])).push(d);};
 const snapT=t=>{if(!cache.length)return t;if(t<=cache[0].time)return cache[0].time;if(t>=cache.at(-1).time)return cache.at(-1).time;let lo=0,hi=cache.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(cache[m].time<=t)lo=m;else hi=m-1;}return cache[lo].time;};
 function renderDrawings(){
   for(const r of drawRefs){try{r.kind==="h"?main.removePriceLine(r.ref):priceChart.removeSeries(r.ref);}catch{}}drawRefs=[];if(!main)return;
+  if(window.NvxST)NvxST.sync();
   if(window.NvxDW)NvxDW.sync();   /* every drawing is painted by tvdraw.js on its own canvas */
   const b=$("tv-dn");if(b)b.textContent=mine().length||"";
 }
@@ -316,7 +320,7 @@ function popIndicators(){return'<h4>Indicators</h4>'+chk("tp-vol",P.volOn,"Volum
   '<div class="tv-row sub"><span>Levels (high / low)</span><span class="two">'+num("tp-rh",P.rsiHi,50,95)+num("tp-rlo",P.rsiLo,5,50)+'</span></div>'+
   chk("tp-mk",P.marks,"Your alert marks (green = sent, grey = held back) and first-alert line")+
   '<h4>NEXTRA order blocks</h4>'+chk("tp-nx",P.nxOb,"NEXTRA OB layer (BTC, ETH, SOL, BNB, XRP, DOGE, gold · 15m / 1h / 4h / 1d)")+
-  '<div class="tv-row sub"><span>Show</span></div>'+chk("tp-nxz",P.nxZ,"Demand / supply zones (FRESH · RETESTED · MAJOR)")+chk("tp-nxs",P.nxS,"Liquidity sweeps")+chk("tp-nxg",P.nxG,"Signals the rules would have taken, with how they ended")+'<p class="muted">Top-left box = where the next BUY / SELL signal can come from. A signal fires on the candle that closes back out of a zone.</p>';}
+  '<div class="tv-row sub"><span>Show</span></div>'+chk("tp-nxz",P.nxZ,"Demand / supply zones (FRESH · RETESTED · MAJOR)")+chk("tp-nxs",P.nxS,"Liquidity sweeps")+chk("tp-nxg",P.nxG,"Signals the rules would have taken, with how they ended")+'<p class="muted">Top-left box = where the next BUY / SELL signal can come from. A signal fires on the candle that closes back out of a zone.</p>'+(window.NvxST?NvxST.popHtml():'');}
 function popDraw(){return'<h4>Drawings on '+esc(P.sym.replace(/USDT$/,""))+'</h4>'+(window.NvxDW?NvxDW.popHtml():'');}
 function popSet(){return'<h4>Chart settings</h4>'+
   '<div class="tv-row"><span>Price scale</span><select id="tp-sc"><option value="0">Normal</option><option value="1">Logarithmic</option><option value="2">Percentage</option><option value="3">Indexed to 100</option></select></div>'+
@@ -373,6 +377,7 @@ function wirePop(k){
     const lv=()=>{P.rsiHi=Math.min(95,Math.max(50,Math.round(+g("tp-rh").value)||70));P.rsiLo=Math.min(50,Math.max(5,Math.round(+g("tp-rlo").value)||30));g("tp-rh").value=P.rsiHi;g("tp-rlo").value=P.rsiLo;save();rebuild();};
     on("tp-rh","change",lv);on("tp-rlo","change",lv);
     on("tp-mk","change",e=>{P.marks=e.target.checked;save();drawMarks();});
+    if(window.NvxST)NvxST.wire(on,{volMode:()=>{if(!vSeries)return;vSeries.setData(volData(cache));mSeries.setData(smaVol(cache,P.maLen));margins();legend(null);}});
   }
   if(k==="draw"){
     on("tp-dc","input",e=>{P.dcol=e.target.value;save();});
@@ -503,7 +508,7 @@ const LIVE=(()=>{
 
 window.NvxTV={
   show(){root=$("cx");if(!root)return;isOpen=true;
-    if(window.NvxDW)NvxDW.init({get P(){return P;},pc:()=>priceChart,main:()=>main,cache:()=>cache,step:()=>IVSEC[P.iv]||60,save,fmtP});
+    {const api={get P(){return P;},pc:()=>priceChart,main:()=>main,cache:()=>cache,step:()=>IVSEC[P.iv]||60,save,fmtP,colors};if(window.NvxDW)NvxDW.init(api);if(window.NvxST)NvxST.init(api);}
     if(!root.firstChild)skeleton();
     const want=new URLSearchParams(location.search).get("chart");if(want)P.sym=norm(want);
     $("tv-body").classList.toggle("wl-on",P.wl&&innerWidth>=860);

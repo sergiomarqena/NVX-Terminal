@@ -382,3 +382,4 @@ th,.gz-table thead th{background:#121720!important}.gz-tabs{background:rgba(8,10
 .tv-de select,.tv-de button{background:#18212f;color:#cfd8e6;border:1px solid #2c3a52;border-radius:6px;padding:3px 7px;font-size:12px;cursor:pointer}.tv-de button.on{background:rgba(255,215,94,.2);border-color:#8a7020;color:#ffd75e}
 .tv-dl a{cursor:pointer;flex:1}.tv-dl a:hover{text-decoration:underline}
 .tv-de input[type=color]::-webkit-color-swatch{border:1px solid #2c3a52;border-radius:4px}.tv-de input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+.tv-st{position:absolute;left:0;top:0;z-index:4;pointer-events:none}
