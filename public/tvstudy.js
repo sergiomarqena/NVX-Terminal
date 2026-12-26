@@ -123,7 +123,7 @@ function draw(){
   const W=pe.clientWidth,H=pe.clientHeight;if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);cv.style.width=W+"px";cv.style.height=H+"px";}
   let psw=64,tsh=26;try{psw=I.pc().priceScale("right").width()||64;tsh=I.pc().timeScale().height()||26;}catch{}
   CW=W-psw;CH=H-tsh;cx.setTransform(dpr,0,0,dpr,0,0);cx.clearRect(0,0,W,H);
-  const P=I.P;if(!(P.vpOn||P.tpoOn||P.sesOn))return;const v=visible();if(!v)return;
+  const P=I.P;if(!(P.vpOn||P.tpoOn||P.sesOn)||(I.hide&&I.hide()))return;const v=visible();if(!v)return;
   cx.save();cx.beginPath();cx.rect(0,0,CW,CH);cx.clip();
   try{if(P.sesOn)sessions(v);}catch(e){console.error("ses",e);}
   try{if(P.tpoOn)tpo(v);}catch(e){console.error("tpo",e);}

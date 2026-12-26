@@ -383,3 +383,4 @@ th,.gz-table thead th{background:#121720!important}.gz-tabs{background:rgba(8,10
 .tv-dl a{cursor:pointer;flex:1}.tv-dl a:hover{text-decoration:underline}
 .tv-de input[type=color]::-webkit-color-swatch{border:1px solid #2c3a52;border-radius:4px}.tv-de input[type=color]::-webkit-color-swatch-wrapper{padding:0}
 .tv-st{position:absolute;left:0;top:0;z-index:4;pointer-events:none}
+.tv-vfn{position:absolute;z-index:7;left:8px;top:30px;max-width:78%;padding:5px 10px;border-radius:8px;background:rgba(10,14,22,.82);border:1px solid #2c3a52;color:#9fb0c7;font-size:11px;line-height:1.35;pointer-events:none}.tv-vfn b{color:#3df2ff;letter-spacing:.5px}

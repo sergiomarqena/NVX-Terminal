@@ -51,7 +51,7 @@ function levelsOf(d){
   if(d.k==="fib")return FIB.map(L=>({L,p:d.b.p+(d.a.p-d.b.p)*L}));
   if(d.k==="fx")return FX.map(L=>({L,p:d.c.p+(d.b.p-d.a.p)*L}));
   return[];}
-function hit(x,y,touch){
+function hit(x,y,touch){if(I.hide&&I.hide())return null;
   const hr=touch?16:10,L=list();
   /* handles of the selected drawing first */
   if(sel){const d=L.find(q=>q.id===sel);const g=d&&geo(d);if(g)for(const h of g.handles)if(Math.hypot(h.x-x,h.y-y)<=hr)return{d,h:h.n};}
@@ -122,7 +122,7 @@ function draw(){
   W=pe.clientWidth;H=pe.clientHeight;if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);cv.style.width=W+"px";cv.style.height=H+"px";}
   let psw=64,tsh=26;try{psw=I.pc().priceScale("right").width()||64;tsh=I.pc().timeScale().height()||26;}catch{}
   CW=W-psw;CH=H-tsh;
-  cx.setTransform(dpr,0,0,dpr,0,0);cx.clearRect(0,0,W,H);cx.save();cx.beginPath();cx.rect(0,0,CW,CH);cx.clip();
+  cx.setTransform(dpr,0,0,dpr,0,0);cx.clearRect(0,0,W,H);if(I.hide&&I.hide())return;cx.save();cx.beginPath();cx.rect(0,0,CW,CH);cx.clip();
   for(const d of list())try{paint(d,d.id===sel);}catch{}
   if(tmp&&cur)try{cx.globalAlpha=.85;paintPreview();cx.globalAlpha=1;}catch{}
   cx.restore();
@@ -199,7 +199,7 @@ function place(p){
   else if(tmp.k==="fx"){d={k:"fx",a:tmp.a,b:tmp.b,c:p};}
   else{if(p.t===tmp.a.t&&tmp.k!=="box"){p={t:tOf((lg(p.t)||0)+1),p:p.p};}d={k:tmp.k,a:tmp.a,b:p};if(tmp.k==="t")d.ext=false;if(tmp.k==="fib")d.ext=true;}
   tmp=null;add(d);setTool(null);}
-function setTool(t){
+function setTool(t){if(t&&I.hide&&I.hide()){const h=$("tv-hint");if(h){h.textContent="Drawing tools work on price charts: switch the chart type to Candles, Line or Area first";h.style.display="block";setTimeout(()=>{if(!tool)h.style.display="none";},3000);}return;}
   tool=tool===t?null:t;tmp=null;cur=null;hov=null;if(tool)select(null);
   document.querySelectorAll("#tv-tools [data-tool]").forEach(b=>b.classList.toggle("on",b.dataset.tool===tool));
   const h=$("tv-hint");if(h){h.textContent=tool?HINT[tool]+" · Esc to cancel":"";h.style.display=tool?"block":"none";}
