@@ -137,27 +137,12 @@ export function createFlow({app,coins,depth,deals,size,rsiOf,prof=()=>({}),ready
     const r=evOf(c.sym,"spoof",30*60000).filter(e=>e.side===t.side&&Math.abs(e.px-t.px)/t.px<.01).length;if(r)s+=.25;
     return clamp(s,0,.85);
   }
-  /* order-book pressure per minute (adjusted bid depth vs ask depth, -100..+100), kept 12 h per coin: the chart's Volume Flow type reads it.
-     MEXC offers no history of the order book, so this only exists for the time the server has been watching a coin. */
-  const IMB=720,imbOf=new Map(),IMBFILE=dataDir+"/flow-imb.json";let imbSaved=0;
-  function rec(c,v){let r=imbOf.get(c.sym);if(!r){r={a:new Int8Array(IMB).fill(-128),m:new Uint16Array(IMB),n:new Uint8Array(IMB)};imbOf.set(c.sym,r);}
-    const mn=Math.floor(now()/60000),i=mn%IMB,id=mn&0xffff;if(r.m[i]!==id||r.n[i]===0){r.m[i]=id;r.n[i]=0;r.a[i]=0;}
-    if(r.n[i]<255)r.n[i]++;r.a[i]=Math.round(r.a[i]+(v*100-r.a[i])/r.n[i]);}
-  function imbSeries(sym){const r=imbOf.get(sym),mn=Math.floor(now()/60000);if(!r)return null;const out=new Array(IMB);
-    for(let k=0;k<IMB;k++){const m=mn-(IMB-1)+k,i=m%IMB;out[k]=r.n[i]>0&&r.m[i]===(m&0xffff)&&r.a[i]>-128?r.a[i]:null;}return{end:mn*60000,step:60000,v:out};}
-  try{const d=JSON.parse(fs.readFileSync(IMBFILE,"utf8")),mn=Math.floor(now()/60000);
-    if(d&&d.end&&d.c)for(const[sym,b64]of Object.entries(d.c)){const a=new Int8Array(Buffer.from(b64,"base64")),r={a:new Int8Array(IMB).fill(-128),m:new Uint16Array(IMB),n:new Uint8Array(IMB)};
-      for(let k=0;k<IMB;k++){const m=d.end/60000-(IMB-1)+k;if(m>mn-IMB&&a[k]>-128){const i=m%IMB;r.a[i]=a[k];r.m[i]=m&0xffff;r.n[i]=3;}}imbOf.set(sym,r);}}catch{}
-  function saveImb(){if(now()-imbSaved<600000)return;imbSaved=now();try{const c={},mn=Math.floor(now()/60000);
-      for(const sym of imbOf.keys()){const s=imbSeries(sym);if(s&&s.v.some(x=>x!=null))c[sym]=Buffer.from(Int8Array.from(s.v,x=>x==null?-128:x).buffer).toString("base64");}
-      fs.mkdirSync(dataDir,{recursive:true});const tmp=IMBFILE+".tmp";fs.writeFileSync(tmp,JSON.stringify({end:mn*60000,c}));fs.renameSync(tmp,IMBFILE);}catch{}}
   function power(c){
     if(!c.book||!c.mid)return;let bid=0,ask=0,sb=0,sa=0,ib=0,ia=0,wb=0,wa=0;
     for(const x of c.book.values()){const d=Math.abs(x.px-c.mid)/c.mid*100;if(d>2)continue;if(x.side==="bid")bid+=x.usd;else ask+=x.usd;}
     for(const t of c.walls.values()){const d=Math.abs(t.px-c.mid)/c.mid*100;if(d>2||t.last<c.at)continue;const s=sus(c,t);t.sus=s;if(t.side==="bid"){sb+=s*t.usd;wb+=t.usd;}else{sa+=s*t.usd;wa+=t.usd;}}
     for(const [k,ep] of c.ep){if(c.at-ep.last>10*60000)continue;const hid=Math.max(0,ep.E-ep.Dnow);if(k.startsWith("bid"))ib+=hid;else ia+=hid;}
     const rb=bid+ask>0?bid/(bid+ask):.5,ab=Math.max(0,bid-sb+ib),aa=Math.max(0,ask-sa+ia),ad=ab+aa>0?ab/(ab+aa):.5,wl=wb+wa>0?wb/(wb+wa):.5;
-    rec(c,ab+aa>0?(ab-aa)/(ab+aa):0);
     c.pw={raw:Math.round(rb*100),adj:Math.round(ad*100),wall:Math.round(wl*100),bid,ask,adjBid:ab,adjAsk:aa,hidBid:ib,hidAsk:ia,susBid:sb,susAsk:sa};
   }
 
@@ -190,7 +175,7 @@ export function createFlow({app,coins,depth,deals,size,rsiOf,prof=()=>({}),ready
       }
     }catch(e){logErr(e);}finally{fbusy=false;}
   }
-  function start(){if(started)return;started=true;setInterval(tick,Math.max(250,1000/rate));setInterval(focusTick,1500);setInterval(save,45000);setInterval(saveImb,60000);}
+  function start(){if(started)return;started=true;setInterval(tick,Math.max(250,1000/rate));setInterval(focusTick,1500);setInterval(save,45000);}
 
   /* ---- views ---- */
   const infoOf=sym=>coins().find(i=>i.sym===sym);
@@ -225,10 +210,6 @@ export function createFlow({app,coins,depth,deals,size,rsiOf,prof=()=>({}),ready
       events:evOf(sym,null,6*HOUR).slice(0,40),rsi:info.rsi,chg:info.chg,vol:info.vol};
   }
   app.get("/api/flow/universe",(_q,res)=>{res.set("Cache-Control","no-store").json(universe());});
-  app.get("/api/flow/imb",(req,res)=>{
-    const sym=String(req.query.symbol||"").toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,24),v=imbSeries(sym);
-    if(infoOf(sym))FOCUS.set(sym,now()+60000);   /* a chart is showing this coin: read its book every 1.5 s so the record is dense */
-    res.set("Cache-Control","no-store").json(v||{end:Math.floor(now()/60000)*60000,step:60000,v:[]});});
   app.get("/api/flow/coin",(req,res)=>{
     const sym=String(req.query.symbol||"").toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,24);
     const v=coinView(sym,req.query.live!=="0");if(!v)return res.status(404).json({error:"unknown coin"});res.set("Cache-Control","no-store").json(v);});

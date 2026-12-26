@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node server.js",
+    "start": "node --max-old-space-size=190 server.js",
     "dev": "node --watch server.js"
   },
   "engines": {
