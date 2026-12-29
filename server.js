@@ -127,7 +127,7 @@ function rankCoins(){[...state.coins.values()].sort((a,b)=>b.quoteVolume-a.quote
 /* paced futures REST (separate from the spot pacer: MEXC counts them separately) */
 /* prio = a person is waiting (chart): goes straight out and pushes the background queue back by one slot, so the average rate stays the same */
 async function futPace(prio=false){if(prio&&Date.now()>=fBackoff){fNext=Math.max(fNext,Date.now())+1000/FRATE;return;}for(;;){const now=Date.now();if(now<fBackoff){await sleep(fBackoff-now+250);continue;}const start=Math.max(fNext,now);fNext=start+1000/FRATE;if(start>now)await sleep(start-now);if(Date.now()>=fBackoff)return;}}
-async function futGetP(path,prio=false){await futPace(prio);const r=await fetch(FUT+path,{headers:{"user-agent":"NORDVEX-RSI-Screener/2.0"},signal:AbortSignal.timeout(prio?6000:25000)});
+async function futGetP(path,prio=false,tmo=0){await futPace(prio);const r=await fetch(FUT+path,{headers:{"user-agent":"NORDVEX-RSI-Screener/2.0"},signal:AbortSignal.timeout(tmo||(prio?6000:25000))});
   if(r.status===429||r.status===418){const w=Math.min(600,Math.max(10,Number(r.headers.get("retry-after"))||30));fBackoff=Date.now()+w*1000;throw new Error("MEXC futures HTTP "+r.status+" - backing off "+w+"s");}
   if(!r.ok)throw new Error("MEXC futures HTTP "+r.status+" "+path);const d=await r.json();if(d.success===false||(d.code!==undefined&&d.code!==0&&d.code!==200))throw new Error("MEXC futures "+d.code+": "+(d.message||"request failed"));return d.data;}
 /* futures candles in the same row shape as spot: [openTime,o,h,l,c,volume,closeTime,quoteVolume], oldest first */
@@ -400,8 +400,8 @@ let flowList=[],flowListAt=0;
 const flow=createFlow({app,logErr,dataDir:DATA_DIR,rate:Math.max(.5,Math.min(5,Number(process.env.FLOW_RATE||2))),prioReady:()=>Date.now()>=fBackoff,prof:sym=>{const c=state.coins.get(sym);return c?{vol:c.quoteVolume||0,oi:c.openInterest||0,mcap:c.mcap||0}:{};},ready:()=>Date.now()>=fBackoff&&fNext-Date.now()<1200, /* the order-flow sweep only uses slots nobody is waiting for */
   coins:()=>{const t=Date.now();if(t-flowListAt>5000){flowListAt=t;flowList=[...state.coins.values()].filter(c=>c.fsym&&c.price>0).sort((a,b)=>(b.quoteVolume||0)-(a.quoteVolume||0)).map((c,i)=>({sym:c.symbol,b:c.base,p:c.price,chg:c.change24h,vol:c.quoteVolume,rsi:calc(c,"4h"),rank:i}));}return flowList;},
   size:sym=>{const c=state.coins.get(sym);return c&&c.fsym?(contractInfo.get(c.fsym)||{}).size||1:1;},
-  depth:async(sym,prio)=>{const c=state.coins.get(sym);if(!c||!c.fsym)throw new Error("no futures contract");const d=await futGetP("/api/v1/contract/depth/"+c.fsym+"?limit=50",!!prio);if(!d||!Array.isArray(d.bids)||!Array.isArray(d.asks))throw new Error("depth: unexpected shape");return d;},
-  deals:async(sym,prio)=>{const c=state.coins.get(sym);if(!c||!c.fsym)return[];const r=await futGetP("/api/v1/contract/deals/"+c.fsym+"?limit=100",!!prio);return Array.isArray(r)?r:[];}});
+  depth:async(sym,prio)=>{const c=state.coins.get(sym);if(!c||!c.fsym)throw new Error("no futures contract");const d=await futGetP("/api/v1/contract/depth/"+c.fsym+"?limit=50",!!prio,prio==="bg"?25000:0);if(!d||!Array.isArray(d.bids)||!Array.isArray(d.asks))throw new Error("depth: unexpected shape");return d;},
+  deals:async(sym,prio)=>{const c=state.coins.get(sym);if(!c||!c.fsym)return[];const r=await futGetP("/api/v1/contract/deals/"+c.fsym+"?limit=100",!!prio,prio==="bg"?25000:0);return Array.isArray(r)?r:[];}});
 setInterval(()=>{for(const c of state.coins.values())if(c.fsym&&c.price>0)flow.tick(c.symbol,c.price);},15000);
 if(process.env.FLOW_OFF!=="1")flow.start();
 const gainers=createGainers({app,coins:()=>state.coins,alerts,logErr});

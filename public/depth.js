@@ -60,7 +60,7 @@ function drawStatic(){
   sync($("dx-mv"),mv,c=>c.s,c=>'<span class="av '+flagOf(c)+'">'+esc(c.b.slice(0,2))+'</span><b>'+esc(c.b)+'</b><em class="'+(c.c>=0?"up":"dn")+'">'+(c.c>=0?"+":"")+c.c.toFixed(2)+'%</em>',c=>"dx-mvr"+(c.s===sel?" sel":""));
   const fe=(U.feed||[]).slice(0,14);
   sync($("dx-feed"),fe,e=>String(e.id),e=>(e.k==="spoof"?FLAME:SNOW)+'<b>'+esc(e.b)+'</b><span>'+(e.k==="spoof"?"pulled "+(e.side==="bid"?"BUY":"SELL")+" wall":"iceberg "+(e.side==="bid"?"BUY":"SELL"))+' '+usd(e.usd)+'</span><small>'+ago((U.at-e.t)/1000)+'</small>',e=>"dx-fe "+(e.k==="spoof"?"rd":"bl"));
-  const w=$("dx-warm");const p=U.warm.total?U.warm.scanned/U.warm.total:0;w.innerHTML=p<.995?'<div class="bar"><i style="width:'+Math.round(p*100)+'%"></i></div><span>'+(U.run&&!U.run.on?"SCANNER IS OFF on this server (FLOW_OFF=1 is set) · only coins you open are read · ":"SCANNING DEPTH · ")+U.warm.scanned+' / '+U.warm.total+' coins</span>':"";
+  const w=$("dx-warm");const p=U.warm.total?U.warm.scanned/U.warm.total:0;w.innerHTML=p<.995?'<div class="bar"><i style="width:'+Math.round(p*100)+'%"></i></div><span>'+(U.run&&!U.run.on?"SCANNER IS OFF on this server (FLOW_OFF=1 is set) · only coins you open are read · ":"SCANNING DEPTH · "+(U.run&&U.run.fail?"("+U.run.ok+" ok / "+U.run.fail+" failed"+(U.run.err?": "+U.run.err:"")+") · ":""))+U.warm.scanned+' / '+U.warm.total+' coins</span>':"";
   $("dx-sub").textContent=U.warm.total+" screener coins · "+U.coins.filter(c=>c.sp>=25).length+" spoof suspects · "+U.coins.filter(c=>c.ic>=25).length+" iceberg suspects";
   let rows=[...U.coins];if(q)rows=rows.filter(c=>c.b.toLowerCase().includes(q));
   if(flt==="sp")rows=rows.filter(c=>c.sp>0);else if(flt==="ic")rows=rows.filter(c=>c.ic>0);

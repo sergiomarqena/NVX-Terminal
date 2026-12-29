@@ -25,7 +25,7 @@ const bars=(p,sd)=>{const F3=(p.vol||0)/480;return{wall:Math.max(3000,.04*F3,.00
 
 export function createFlow({app,coins,depth,deals,size,rsiOf,prof=()=>({}),ready=()=>true,prioReady=()=>true,logErr=()=>{},dataDir="./data",rate=2,now=()=>Date.now()}){
   const CS=new Map(),FOCUS=new Map(),FILE=dataDir+"/flow-events.json";
-  let events=[],evSeq=1,dirty=false,busy=false,fbusy=false,fcount=0,started=false,scanned=0,lastScan=0;
+  let events=[],evSeq=1,dirty=false,busy=false,fbusy=false,fcount=0,started=false,scanned=0,lastScan=0,okN=0,failN=0,lastErr="";
   try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));if(Array.isArray(d.events)){events=d.events.filter(e=>e&&e.t>now()-KEEP);evSeq=1+events.reduce((m,e)=>Math.max(m,e.id||0),0);}}catch{}
   const save=()=>{if(!dirty)return;dirty=false;try{fs.mkdirSync(dataDir,{recursive:true});events=events.filter(e=>e.t>now()-KEEP).slice(-4000);const tmp=FILE+".tmp";fs.writeFileSync(tmp,JSON.stringify({events}));fs.renameSync(tmp,FILE);}catch(e){logErr(e);}};
 
@@ -158,13 +158,13 @@ export function createFlow({app,coins,depth,deals,size,rsiOf,prof=()=>({}),ready
   const interest=(c,info)=>{const sp=scoreOf(c.sym,"spoof")/100,ic=scoreOf(c.sym,"ice")/100;return clamp(Math.max(sp,ic,c.cur.length?.35:0,Math.min(1,Math.abs(info.chg||0)/12)*.5,info.rank<30?.3:0));};
   const period=(c,info)=>clamp(300000/(1+6*interest(c,info)),15000,300000);
   async function scanOne(sym,prio){
-    const c=cs(sym);let d;try{d=await depth(sym,prio);}catch(e){c.err=String(e.message||e).slice(0,80);c.errAt=now();throw e;}analyse(c,d,now(),infoOf(sym));
+    const c=cs(sym);let d;try{d=await depth(sym,prio);}catch(e){c.err=String(e.message||e).slice(0,80);c.errAt=now();failN++;lastErr=c.err;throw e;}okN++;analyse(c,d,now(),infoOf(sym));
     const hot=c.cur.some(t=>t.dLast<1.2);
     if(hot&&now()-c.dealsAt>45000&&!FOCUS.has(sym)){try{onDeals(c,await deals(sym,prio),now());}catch(e){logErr(e);c.dealsAt=now();}}
   }
   async function tick(){
-    /* the sweep only uses idle request slots; if the pacer stays busy for 8 s it takes ONE priority slot, so scanning never starves completely */
-    const free=ready(),starving=!free&&now()-lastScan>8000&&prioReady();
+    /* the sweep only uses idle request slots; if the pacer stays busy for 3 s it takes ONE priority slot, so scanning never starves completely */
+    const free=ready(),starving=!free&&now()-lastScan>3000&&prioReady();
     if(busy||!(free||starving))return;busy=true;
     try{
       const list=coins(),t=now();let best=null,bp=0;scanned=0;
@@ -172,7 +172,7 @@ export function createFlow({app,coins,depth,deals,size,rsiOf,prof=()=>({}),ready
         if(FOCUS.has(info.sym))continue;
         const age=c&&c.at?t-c.at:1e9,per=c?period(c,info):60000,p=Math.min(age,6e5)/per;
         if(p>bp){bp=p;best=info;}}
-      if(best&&bp>=.9){cs(best.sym).b=best.b;lastScan=now();await scanOne(best.sym,starving);}
+      if(best&&bp>=.9){cs(best.sym).b=best.b;lastScan=now();await scanOne(best.sym,starving?"bg":false);}
       const have=new Set(list.map(i=>i.sym));for(const k of CS.keys())if(!have.has(k))CS.delete(k);
     }catch(e){logErr(e);}finally{busy=false;}
   }
@@ -195,14 +195,14 @@ export function createFlow({app,coins,depth,deals,size,rsiOf,prof=()=>({}),ready
     const rows=list.map(i=>{const c=CS.get(i.sym);if(c&&c.snaps)n++;
       return{s:i.sym,b:i.b,p:i.p,c:i.chg,v:i.vol,r:i.rsi,sp:sc((A.get(i.sym)||Z).sp),ic:sc((A.get(i.sym)||Z).ic),bp:c&&c.pw?c.pw.adj:null,rb:c&&c.pw?c.pw.raw:null,w:c?c.cur.length:0,a:c&&c.at?Math.round((t-c.at)/1000):null,ns:(A.get(i.sym)||Z).ns,ni:(A.get(i.sym)||Z).ni};});
     const feed=events.filter(e=>e.t>t-KEEP).slice(-40).reverse().map(e=>({id:e.id,t:e.t,s:e.sym,b:e.b,k:e.k,side:e.side,px:e.px,usd:e.usd,score:e.score}));
-    return{at:t,run:{on:started,lastScanAgo:lastScan?Math.round((t-lastScan)/1000):null},warm:{scanned:n,total:list.length},focus:[...FOCUS.keys()],coins:rows,feed};
+    return{at:t,run:{on:started,lastScanAgo:lastScan?Math.round((t-lastScan)/1000):null,ok:okN,fail:failN,err:lastErr},warm:{scanned:n,total:list.length},focus:[...FOCUS.keys()],coins:rows,feed};
   }
   function coinView(sym,live){
     const info=infoOf(sym);if(!info)return null;
     if(live)FOCUS.set(sym,now()+20000);
     const c=cs(sym);c.b=info.b;
     if(!c.snaps){
-      if(live&&!c.kick){c.kick=true;scanOne(sym).catch(e=>{logErr(e);}).finally(()=>{c.kick=false;});}   /* first snapshot right now, not at the scheduler's turn */
+      if(live&&!c.kick){c.kick=true;scanOne(sym,"bg").catch(e=>{logErr(e);}).finally(()=>{c.kick=false;});}   /* first snapshot right now, not at the scheduler's turn */
       return{symbol:sym,base:info.b,price:info.p,warming:true,err:c.err||null,at:now()};}
     const t=now(),mid=c.mid,wall=[...c.walls.values()].filter(w=>w.last>=c.at-1).map(w=>{const e=[...c.ep.entries()].find(([k])=>k.startsWith(w.side)&&Math.abs(+k.slice(3)-w.px)/w.px<.0003);
       const sp=w.sus!=null?w.sus:sus(c,w);
