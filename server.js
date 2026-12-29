@@ -403,7 +403,7 @@ const flow=createFlow({app,logErr,dataDir:DATA_DIR,rate:Math.max(.5,Math.min(5,N
   depth:async(sym,prio)=>{const c=state.coins.get(sym);if(!c||!c.fsym)throw new Error("no futures contract");const d=await futGetP("/api/v1/contract/depth/"+c.fsym+"?limit=50",!!prio,prio==="bg"?25000:0);if(!d||!Array.isArray(d.bids)||!Array.isArray(d.asks))throw new Error("depth: unexpected shape");return d;},
   deals:async(sym,prio)=>{const c=state.coins.get(sym);if(!c||!c.fsym)return[];const r=await futGetP("/api/v1/contract/deals/"+c.fsym+"?limit=100",!!prio,prio==="bg"?25000:0);return Array.isArray(r)?r:[];}});
 setInterval(()=>{for(const c of state.coins.values())if(c.fsym&&c.price>0)flow.tick(c.symbol,c.price);},15000);
-if(process.env.FLOW_OFF!=="1")flow.start();
+flow.start();   /* always on: the old FLOW_OFF switch is gone, a leftover FLOW_OFF variable on the host does nothing */
 const gainers=createGainers({app,coins:()=>state.coins,alerts,logErr});
 const hunt=createHunt({app,coins:()=>state.coins,alerts,fetchRows,logErr,settings:()=>alerts.settings()});huntRef=hunt;
 /* NEXTRA: fast long/short paper-trade signals from one futures ticker call every ~2 s (off until it is switched on in its tab) */
