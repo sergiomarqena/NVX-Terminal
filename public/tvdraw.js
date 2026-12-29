@@ -136,7 +136,7 @@ function loop(){
 /* ---- mounting ---- */
 function mount(){
   const pe=$("tv-price-c");if(!pe||!I||!I.pc())return false;
-  if(!cv||!pe.contains(cv)){cv=document.createElement("canvas");cv.id="tv-dw";cv.className="tv-dw";pe.appendChild(cv);cx=cv.getContext("2d");
+  if(!cv||!pe.contains(cv)){pe.querySelectorAll("#tv-dw,#tv-dwcap").forEach(e=>e.remove());cv=document.createElement("canvas");cv.id="tv-dw";cv.className="tv-dw";pe.appendChild(cv);cx=cv.getContext("2d");
     cap=document.createElement("div");cap.id="tv-dwcap";cap.className="tv-dwcap";pe.appendChild(cap);wire(pe);}
   if(!raf)raf=requestAnimationFrame(loop);return true;}
 function bump(){ver++;}
@@ -246,7 +246,7 @@ function popHtml(){
 window.NvxDW={
   init(api){I=api;},
   sync(){if(!I)return;if(mount()){count();bump();}},
-  detach(){cancelAnimationFrame(raf);raf=0;cv=cx=cap=null;tmp=null;sel=null;hov=null;drag=null;tool=null;sig="";const e=$("tv-de");if(e)e.remove();},
+  detach(){cancelAnimationFrame(raf);raf=0;document.querySelectorAll("#tv-dw,#tv-dwcap").forEach(e=>e.remove());cv=cx=cap=null;tmp=null;sel=null;hov=null;drag=null;tool=null;sig="";const e=$("tv-de");if(e)e.remove();},
   setTool,popHtml,select,remove,count,bump,
   get tool(){return tool;}
 };

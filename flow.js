@@ -25,7 +25,7 @@ const bars=(p,sd)=>{const F3=(p.vol||0)/480;return{wall:Math.max(3000,.04*F3,.00
 
 export function createFlow({app,coins,depth,deals,size,rsiOf,prof=()=>({}),ready=()=>true,prioReady=()=>true,logErr=()=>{},dataDir="./data",rate=2,now=()=>Date.now()}){
   const CS=new Map(),FOCUS=new Map(),FILE=dataDir+"/flow-events.json";
-  let events=[],evSeq=1,dirty=false,busy=false,fbusy=false,fcount=0,started=false,scanned=0;
+  let events=[],evSeq=1,dirty=false,busy=false,fbusy=false,fcount=0,started=false,scanned=0,lastScan=0;
   try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));if(Array.isArray(d.events)){events=d.events.filter(e=>e&&e.t>now()-KEEP);evSeq=1+events.reduce((m,e)=>Math.max(m,e.id||0),0);}}catch{}
   const save=()=>{if(!dirty)return;dirty=false;try{fs.mkdirSync(dataDir,{recursive:true});events=events.filter(e=>e.t>now()-KEEP).slice(-4000);const tmp=FILE+".tmp";fs.writeFileSync(tmp,JSON.stringify({events}));fs.renameSync(tmp,FILE);}catch(e){logErr(e);}};
 
@@ -83,13 +83,21 @@ export function createFlow({app,coins,depth,deals,size,rsiOf,prof=()=>({}),ready
     const life=(t.last-t.first)/1000,single=t.seen<2;
     if(single&&t.share<.25)return;                                                      /* seen once and not dominant: market-maker noise */
     const approach=t.d0>0?clamp((t.d0-t.dLast)/t.d0,-1,1):0,share=t.share;
-    const retreat=fresh.some(f=>f.side===t.side&&Math.abs(f.px-mid)>Math.abs(t.px-mid)&&f.usd>=.6*t.max&&f.usd<=1.4*t.max);
-    const rep=evOf(c.sym,"spoof").length;
+    /* a market maker re-quoting: a similar wall is already standing within 0.4 % on the same side -> the order moved, it did not vanish */
+    if([...c.walls.values()].some(f=>f.side===t.side&&f.first>=t.first&&Math.abs(f.px-t.px)/t.px<.004&&f.usd>=.5*t.max&&f.usd<=2*t.max))return;
+    /* real spoofing needs a reason to scare price: the wall sat close to the touch, or price was walking toward it */
+    if(!(approach>=.15||(t.dLast<.6&&share>=.3)))return;
+    const retreat=fresh.some(f=>f.side===t.side&&Math.abs(f.px-mid)-Math.abs(t.px-mid)>.004*mid&&f.usd>=.6*t.max&&f.usd<=1.4*t.max);
+    /* repeats count as separate episodes only when 3 minutes apart (a burst of re-quotes is one episode) */
+    let rep=0,lastE=0;for(const e of evOf(c.sym,"spoof").reverse())if(e.t-lastE>180000){rep++;lastE=e.t;}
     const S={size:clamp(share/.35),appr:approach>.25?1:approach>.1?.6:0,life:life<20?1:life<90?.85:life<300?.6:life<1800?.3:.1,near:t.dLast<.15?.3:t.dLast<1.2?1:t.dLast<3?.5:.2,rep:rep>=3?1:rep===2?.6:rep===1?.3:0,one:t.n&&t.n<=2?1:0,ret:retreat?1:0};
     let score=100*(.24*S.size+.26*S.appr+.20*S.life+.10*S.near+.10*S.rep+.05*S.one+.05*S.ret);
     if(single)score=Math.min(score,40);
     const T=c.tier||TIERS[3];score*=T.sm;
-    if(score<40)return;
+    if(score<50+T.g/2)return;
+    /* the same wall pulled again within 90 s is the same story: raise the existing mark instead of adding another */
+    const prev=evOf(c.sym,"spoof",90000).find(e=>e.side===t.side&&Math.abs(e.px-t.px)/t.px<.006);
+    if(prev){prev.score=Math.max(prev.score,Math.round(score));prev.times=(prev.times||1)+1;dirty=true;return;}
     const why=["wall "+fmt(t.max)+" = "+Math.round(share*100)+"% of the "+(t.side==="bid"?"bid":"ask")+" side","gone after "+(life<1?"<1":Math.round(life))+" s without being traded"];
     if(S.appr>=.6)why.push("price had moved "+Math.round(approach*100)+"% closer to it");
     if(retreat)why.push("a similar wall reappeared farther away");
@@ -149,20 +157,22 @@ export function createFlow({app,coins,depth,deals,size,rsiOf,prof=()=>({}),ready
   /* ---- scheduler ---- */
   const interest=(c,info)=>{const sp=scoreOf(c.sym,"spoof")/100,ic=scoreOf(c.sym,"ice")/100;return clamp(Math.max(sp,ic,c.cur.length?.35:0,Math.min(1,Math.abs(info.chg||0)/12)*.5,info.rank<30?.3:0));};
   const period=(c,info)=>clamp(300000/(1+6*interest(c,info)),15000,300000);
-  async function scanOne(sym){
-    const c=cs(sym);let d;try{d=await depth(sym);}catch(e){c.err=String(e.message||e).slice(0,80);c.errAt=now();throw e;}analyse(c,d,now(),infoOf(sym));
+  async function scanOne(sym,prio){
+    const c=cs(sym);let d;try{d=await depth(sym,prio);}catch(e){c.err=String(e.message||e).slice(0,80);c.errAt=now();throw e;}analyse(c,d,now(),infoOf(sym));
     const hot=c.cur.some(t=>t.dLast<1.2);
-    if(hot&&now()-c.dealsAt>45000&&!FOCUS.has(sym)){try{onDeals(c,await deals(sym),now());}catch(e){logErr(e);c.dealsAt=now();}}
+    if(hot&&now()-c.dealsAt>45000&&!FOCUS.has(sym)){try{onDeals(c,await deals(sym,prio),now());}catch(e){logErr(e);c.dealsAt=now();}}
   }
   async function tick(){
-    if(busy||!ready())return;busy=true;
+    /* the sweep only uses idle request slots; if the pacer stays busy for 8 s it takes ONE priority slot, so scanning never starves completely */
+    const free=ready(),starving=!free&&now()-lastScan>8000&&prioReady();
+    if(busy||!(free||starving))return;busy=true;
     try{
       const list=coins(),t=now();let best=null,bp=0;scanned=0;
       for(const info of list){const c=CS.get(info.sym);if(c&&c.snaps)scanned++;
         if(FOCUS.has(info.sym))continue;
         const age=c&&c.at?t-c.at:1e9,per=c?period(c,info):60000,p=Math.min(age,6e5)/per;
         if(p>bp){bp=p;best=info;}}
-      if(best&&bp>=.9){cs(best.sym).b=best.b;await scanOne(best.sym);}
+      if(best&&bp>=.9){cs(best.sym).b=best.b;lastScan=now();await scanOne(best.sym,starving);}
       const have=new Set(list.map(i=>i.sym));for(const k of CS.keys())if(!have.has(k))CS.delete(k);
     }catch(e){logErr(e);}finally{busy=false;}
   }
@@ -184,8 +194,8 @@ export function createFlow({app,coins,depth,deals,size,rsiOf,prof=()=>({}),ready
     const list=coins(),t=now(),A=agg(),Z={sp:0,ic:0,ns:0,ni:0},sc=p=>Math.round(100*(1-Math.exp(-p/1.2)));let n=0;
     const rows=list.map(i=>{const c=CS.get(i.sym);if(c&&c.snaps)n++;
       return{s:i.sym,b:i.b,p:i.p,c:i.chg,v:i.vol,r:i.rsi,sp:sc((A.get(i.sym)||Z).sp),ic:sc((A.get(i.sym)||Z).ic),bp:c&&c.pw?c.pw.adj:null,rb:c&&c.pw?c.pw.raw:null,w:c?c.cur.length:0,a:c&&c.at?Math.round((t-c.at)/1000):null,ns:(A.get(i.sym)||Z).ns,ni:(A.get(i.sym)||Z).ni};});
-    const feed=events.slice(-40).reverse().map(e=>({id:e.id,t:e.t,s:e.sym,b:e.b,k:e.k,side:e.side,px:e.px,usd:e.usd,score:e.score}));
-    return{at:t,warm:{scanned:n,total:list.length},focus:[...FOCUS.keys()],coins:rows,feed};
+    const feed=events.filter(e=>e.t>t-KEEP).slice(-40).reverse().map(e=>({id:e.id,t:e.t,s:e.sym,b:e.b,k:e.k,side:e.side,px:e.px,usd:e.usd,score:e.score}));
+    return{at:t,run:{on:started,lastScanAgo:lastScan?Math.round((t-lastScan)/1000):null},warm:{scanned:n,total:list.length},focus:[...FOCUS.keys()],coins:rows,feed};
   }
   function coinView(sym,live){
     const info=infoOf(sym);if(!info)return null;

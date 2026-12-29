@@ -47,11 +47,13 @@ function frame(t){
   }
   cx.restore();
 }
+/* the chart is rebuilt but its container stays, so an old snow canvas would be left behind (frozen icicles and drops): always remove every one */
+function wipe(){document.querySelectorAll("canvas.tv-snow").forEach(e=>e.remove());}
 function sync(){
   if(!I)return;const on=!!(I.colors().ice&&I.pc()),pe=$("tv-price-c");
   const root=$("tvx-root");if(root)root.classList.toggle("tv-ice",!!I.colors().ice);
-  if(!on||!pe){if(cv){cv.remove();cv=cx=null;}cancelAnimationFrame(raf);raf=0;return;}
-  if(!cv||!pe.contains(cv)){cv=document.createElement("canvas");cv.id="tv-snow";cv.className="tv-snow";pe.appendChild(cv);cx=cv.getContext("2d");W=H=0;flakes=[];drops=[];rips=[];}
+  if(!on||!pe){wipe();cv=cx=null;cancelAnimationFrame(raf);raf=0;return;}
+  if(!cv||!pe.contains(cv)){wipe();cv=document.createElement("canvas");cv.id="tv-snow";cv.className="tv-snow";pe.appendChild(cv);cx=cv.getContext("2d");W=H=0;flakes=[];drops=[];rips=[];}
   if(!raf)raf=requestAnimationFrame(frame);}
-window.NvxSnow={init(api){I=api;},sync,detach(){cancelAnimationFrame(raf);raf=0;cv=cx=null;}};
+window.NvxSnow={init(api){I=api;},sync,detach(){cancelAnimationFrame(raf);raf=0;wipe();cv=cx=null;}};
 })();

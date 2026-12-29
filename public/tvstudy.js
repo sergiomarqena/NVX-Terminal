@@ -137,7 +137,7 @@ function loop(){
   if(s!==sig){sig=s;draw();}}
 function mount(){
   const pe=$("tv-price-c");if(!pe||!I||!I.pc())return false;
-  if(!cv||!pe.contains(cv)){cv=document.createElement("canvas");cv.id="tv-st";cv.className="tv-st";pe.appendChild(cv);cx=cv.getContext("2d");}
+  if(!cv||!pe.contains(cv)){pe.querySelectorAll("#tv-st").forEach(e=>e.remove());cv=document.createElement("canvas");cv.id="tv-st";cv.className="tv-st";pe.appendChild(cv);cx=cv.getContext("2d");}
   if(!raf)raf=requestAnimationFrame(loop);return true;}
 const bump=()=>{ver++;};
 
@@ -163,5 +163,5 @@ function wire(on,hooks){
   on("st-vs","change",e=>{P.vpSide=e.target.value;s();});on("st-vd","change",e=>{P.vpDelta=e.target.value==="clv";s();});
   on("st-vm","change",e=>{P.volMode=e.target.value;s();hooks.volMode();});}
 
-window.NvxST={init(api){I=api;},sync(){if(I&&mount())bump();},detach(){cancelAnimationFrame(raf);raf=0;cv=cx=null;sig="";},popHtml,wire,bump};
+window.NvxST={init(api){I=api;},sync(){if(I&&mount())bump();},detach(){cancelAnimationFrame(raf);raf=0;document.querySelectorAll("#tv-st").forEach(e=>e.remove());cv=cx=null;sig="";},popHtml,wire,bump};
 })();
