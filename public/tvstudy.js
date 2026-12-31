@@ -28,16 +28,20 @@ function visible(){
   const a=Math.max(0,Math.floor(r.from)),b=Math.min(n-1,Math.ceil(r.to));if(b<=a)return null;return{a,b,cs};}
 
 /* ---- volume profile ---- */
-function volumeProfile(v){
-  const P=I.P,{a,b,cs}=v;let lo=1e300,hi=-1e300;for(let i=a;i<=b;i++){if(cs[i].low<lo)lo=cs[i].low;if(cs[i].high>hi)hi=cs[i].high;}
-  if(!(hi>lo))return;const R=Math.max(12,Math.min(160,P.vpRows|0||48)),step=(hi-lo)/R,up=new Float64Array(R),dn=new Float64Array(R);
-  for(let i=a;i<=b;i++){const c=cs[i],r0=Math.max(0,Math.floor((c.low-lo)/step)),r1=Math.min(R-1,Math.floor((c.high-lo-1e-12)/step)),k=r1-r0+1,bf=P.vpDelta?buyFrac(c):(c.close>=c.open?1:0);
+/* volume per price row of the candles ia..ib: buy / sell halves (estimated), POC and value area. Also used by the Volume profile drawing tool. */
+function calc(cs,a,b,R,vaPct,clv){
+  let lo=1e300,hi=-1e300;for(let i=a;i<=b;i++){if(cs[i].low<lo)lo=cs[i].low;if(cs[i].high>hi)hi=cs[i].high;}
+  if(!(hi>lo))return null;R=Math.max(12,Math.min(160,R|0||48));const step=(hi-lo)/R,up=new Float64Array(R),dn=new Float64Array(R);
+  for(let i=a;i<=b;i++){const c=cs[i],r0=Math.max(0,Math.floor((c.low-lo)/step)),r1=Math.min(R-1,Math.floor((c.high-lo-1e-12)/step)),k=r1-r0+1,bf=clv?buyFrac(c):(c.close>=c.open?1:0);
     for(let j=r0;j<=r1;j++){const share=c.volume/k;up[j]+=share*bf;dn[j]+=share*(1-bf);}}
   const tot=new Float64Array(R);let mx=0,sum=0,poc=0;for(let j=0;j<R;j++){tot[j]=up[j]+dn[j];sum+=tot[j];if(tot[j]>mx){mx=tot[j];poc=j;}}
-  if(!(mx>0))return;
+  if(!(mx>0))return null;
   /* value area: grow from the POC row by the heavier neighbour until the chosen share of the volume is inside */
-  let l=poc,h=poc,acc=tot[poc];const goal=sum*Math.min(95,Math.max(50,P.vpVA||70))/100;
+  let l=poc,h=poc,acc=tot[poc];const goal=sum*Math.min(95,Math.max(50,vaPct||70))/100;
   while(acc<goal&&(l>0||h<R-1)){const dl=l>0?tot[l-1]:-1,dh=h<R-1?tot[h+1]:-1;if(dh>=dl){h++;acc+=tot[h];}else{l--;acc+=tot[l];}}
+  return{lo,hi,step,up,dn,tot,mx,sum,poc,l,h};}
+function volumeProfile(v){
+  const P=I.P,{a,b,cs}=v;const cr=calc(cs,a,b,P.vpRows,P.vpVA,!!P.vpDelta);if(!cr)return;const{lo,step,up,dn,tot,mx,sum,poc,l,h}=cr,R=up.length;
   const mean=sum/R,maxW=CW*Math.min(60,Math.max(8,P.vpW||24))/100,right=P.vpSide==="right",c=I.colors();
   const rowY=j=>Y(lo+j*step),rows=[];
   for(let j=0;j<R;j++){const yb=rowY(j),yt=rowY(j+1);if(yb==null||yt==null)continue;rows.push({j,yt,yb});}
@@ -49,6 +53,30 @@ function volumeProfile(v){
     else if(tot[j]<mean*.35&&inVA){cx.fillStyle="rgba(150,160,175,.7)";cx.fillRect(right?x0-3:x0+wU+wD+1,top+hgt/2-.5,4,1.2);}}      /* low volume node inside the value area */
   const line=(p,col,dash,t)=>{const y=Y(p);if(y==null)return;cx.save();cx.strokeStyle=col;cx.lineWidth=1;cx.setLineDash(dash);cx.beginPath();cx.moveTo(0,y);cx.lineTo(CW,y);cx.stroke();cx.restore();label(t+" "+P6(p),right?4:maxW+4,y-9,col);};
   line(lo+(poc+.5)*step,"#ffd75e",[],"POC");line(lo+(h+1)*step,"rgba(140,190,255,.9)",[3,4],"VAH");line(lo+l*step,"rgba(140,190,255,.9)",[3,4],"VAL");
+}
+
+/* ---- profile columns on the right edge: VOLUME | DELTA | TPO per price row of the visible candles ---- */
+function panel(v){
+  const P=I.P,{a,b,cs}=v,step=I.step(),cols=[P.pnVol!==false&&"vol",P.pnDelta!==false&&"delta",P.pnTpo!==false&&"tpo"].filter(Boolean);if(!cols.length)return;
+  const cr=calc(cs,a,b,P.vpRows,P.vpVA,true);if(!cr)return;const{lo,step:st,up,dn,tot,mx,poc}=cr,R=up.length,c=I.colors();
+  const PW=Math.min(CW*.6,Math.max(90,CW*Math.min(50,Math.max(10,P.pnW||24))/100)),x0=CW-PW,cw=PW/cols.length;
+  cx.fillStyle=hex(c.bg||"#0a0e14",.62);cx.fillRect(x0-2,0,PW+2,CH);cx.strokeStyle="rgba(160,175,195,.22)";cx.lineWidth=1;cx.beginPath();cx.moveTo(x0-2,0);cx.lineTo(x0-2,CH);cx.stroke();
+  cx.font="700 9px ui-monospace,Menlo,Consolas,monospace";cx.textBaseline="top";cx.textAlign="center";cx.fillStyle="rgba(170,185,205,.85)";
+  cols.forEach((k,i)=>cx.fillText(k==="vol"?"VOLUME":k==="delta"?"DELTA":"TPO",x0+cw*i+cw/2,4));
+  /* TPO: how many 30-minute periods traded at each row */
+  let tp=null,tmx=0;
+  if(cols.includes("tpo")&&step<=3600){tp=new Int32Array(R);const per=new Map();
+    for(let i=a;i<=b;i++){const k=cs[i],t0=Math.floor(k.time/1800),t1=Math.floor((k.time+step-1)/1800);for(let t=t0;t<=t1;t++){const o=per.get(t);if(o){o.lo=Math.min(o.lo,k.low);o.hi=Math.max(o.hi,k.high);}else per.set(t,{lo:k.low,hi:k.high});}}
+    for(const o of per.values()){const r0=Math.max(0,Math.floor((o.lo-lo)/st)),r1=Math.min(R-1,Math.floor((o.hi-lo-1e-12)/st));for(let j=r0;j<=r1;j++)tp[j]++;}
+    for(let j=0;j<R;j++)tmx=Math.max(tmx,tp[j]);}
+  let dmx=0;for(let j=0;j<R;j++)dmx=Math.max(dmx,Math.abs(up[j]-dn[j]));
+  for(let j=0;j<R;j++){const yb=Y(lo+j*st),yt=Y(lo+(j+1)*st);if(yb==null||yt==null)continue;const top=Math.min(yt,yb),h=Math.max(1,Math.abs(yb-yt)-1);
+    cols.forEach((k,i)=>{const cx0=x0+cw*i+3,aw=cw-6;
+      if(k==="vol"){const w=aw*tot[j]/mx;cx.fillStyle=j===poc?"rgba(255,215,94,.85)":"rgba(150,162,180,.62)";cx.fillRect(cx0,top,w,h);}
+      else if(k==="delta"){const d=up[j]-dn[j],half=aw/2,w=dmx?half*Math.abs(d)/dmx:0;cx.fillStyle=hex(d>=0?c.up:c.down,.85);cx.fillRect(d>=0?cx0+half:cx0+half-w,top,w,h);}
+      else if(tp){const w=tmx?aw*tp[j]/tmx:0;cx.fillStyle=tp[j]===tmx?"rgba(255,215,94,.8)":"rgba(185,195,210,.55)";cx.fillRect(cx0,top,w,Math.max(1,h-.5));}});}
+  cols.forEach((k,i)=>{const cx0=x0+cw*i+3;if(k==="delta"){cx.strokeStyle="rgba(200,210,225,.3)";cx.beginPath();cx.moveTo(cx0+(cw-6)/2,16);cx.lineTo(cx0+(cw-6)/2,CH);cx.stroke();}
+    if(k==="tpo"&&!tp){cx.fillStyle="rgba(170,185,205,.7)";cx.textAlign="center";cx.font="600 9px ui-monospace,Menlo,Consolas,monospace";cx.fillText("1h or faster",x0+cw*i+cw/2,22);}});
 }
 
 /* ---- sessions and liquidity ---- */
@@ -123,15 +151,16 @@ function draw(){
   const W=pe.clientWidth,H=pe.clientHeight;if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);cv.style.width=W+"px";cv.style.height=H+"px";}
   let psw=64,tsh=26;try{psw=I.pc().priceScale("right").width()||64;tsh=I.pc().timeScale().height()||26;}catch{}
   CW=W-psw;CH=H-tsh;cx.setTransform(dpr,0,0,dpr,0,0);cx.clearRect(0,0,W,H);
-  const P=I.P;if(!(P.vpOn||P.tpoOn||P.sesOn)||(I.hide&&I.hide()))return;const v=visible();if(!v)return;
+  const P=I.P;if(!(P.vpOn||P.tpoOn||P.sesOn||P.pnOn)||(I.hide&&I.hide())||(I.hideInd&&I.hideInd()))return;const v=visible();if(!v)return;
   cx.save();cx.beginPath();cx.rect(0,0,CW,CH);cx.clip();
   try{if(P.sesOn)sessions(v);}catch(e){console.error("ses",e);}
   try{if(P.tpoOn)tpo(v);}catch(e){console.error("tpo",e);}
   try{if(P.vpOn)volumeProfile(v);}catch(e){console.error("vp",e);}
+  try{if(P.pnOn)panel(v);}catch(e){console.error("panel",e);}
   cx.restore();
 }
 function loop(){
-  raf=requestAnimationFrame(loop);if(document.hidden||!I||!I.pc()||!I.main())return;const P=I.P;if(!(P.vpOn||P.tpoOn||P.sesOn)){if(sig!=="off"){sig="off";draw();}return;}
+  raf=requestAnimationFrame(loop);if(document.hidden||!I||!I.pc()||!I.main())return;const P=I.P;if(!(P.vpOn||P.tpoOn||P.sesOn||P.pnOn)||(I.hideInd&&I.hideInd())){const k="off"+(I.hideInd&&I.hideInd());if(sig!==k){sig=k;draw();}return;}
   let s="";try{const r=I.pc().timeScale().getVisibleLogicalRange();s=(r?r.from.toFixed(2)+","+r.to.toFixed(2):"")+"|"+(Y(1)||0).toFixed(1)+","+(Y(1e5)||0).toFixed(1)+"|"+I.cache().length+"|"+(I.cache().at(-1)||{}).close+"|"+(I.cache().at(-1)||{}).volume;}catch{}
   const pe=$("tv-price-c");s+="|"+(pe?pe.clientWidth+"x"+pe.clientHeight:"")+"|"+ver;
   if(s!==sig){sig=s;draw();}}
@@ -149,6 +178,8 @@ function popHtml(){const P=I.P;
    ck("st-vp",P.vpOn,"Volume profile (visible candles): POC, value area, high / low volume nodes")+
    '<div class="tv-row sub"><span>Rows · width % · value area %</span><span class="two">'+nm("st-vr",P.vpRows,12,160)+nm("st-vw",P.vpW,8,60)+nm("st-vv",P.vpVA,50,95)+'</span></div>'+
    '<div class="tv-row sub"><span>Side · buy/sell split</span><span class="two"><select id="st-vs"><option value="left"'+(P.vpSide!=="right"?" selected":"")+'>Left</option><option value="right"'+(P.vpSide==="right"?" selected":"")+'>Right</option></select><select id="st-vd"><option value="dir"'+(!P.vpDelta?" selected":"")+'>By candle colour</option><option value="clv"'+(P.vpDelta?" selected":"")+'>By close position</option></select></span></div>'+
+   ck("st-pn",P.pnOn,"Profile columns on the right edge: VOLUME | DELTA | TPO per price row (visible candles)")+
+   '<div class="tv-row sub"><span>Columns · width %</span><span class="two"><label class="tv-ck"><input type="checkbox" id="st-pv"'+(P.pnVol!==false?" checked":"")+'> Vol</label><label class="tv-ck"><input type="checkbox" id="st-pd"'+(P.pnDelta!==false?" checked":"")+'> Delta</label><label class="tv-ck"><input type="checkbox" id="st-pt"'+(P.pnTpo!==false?" checked":"")+'> TPO</label>'+nm("st-pw",P.pnW||24,10,50)+'</span></div>'+
    ck("st-tpo",P.tpoOn,"TPO / market profile per day (letters = 30 min, 15m or faster chart… up to 1h)")+
    ck("st-ses",P.sesOn,"Sessions (Asia · London · New York, UTC) and the liquidity they leave: untouched session highs / lows, previous day high / low")+
    '<div class="tv-row sub"><span>Show</span></div>'+ck("st-ss",P.sesShade!==false,"Session bands")+ck("st-sb",P.sesBox!==false,"Session high / low boxes")+ck("st-sl",P.sesLiq!==false,"Liquidity lines (dashed = still untouched, ✕ = swept)")+
@@ -156,12 +187,12 @@ function popHtml(){const P=I.P;
    '<p class="muted">MEXC candles have no trade-by-trade buy / sell split, so delta and the buy / sell halves of the profile are estimated from where each candle closed inside its range.</p>';}
 function wire(on,hooks){
   const P=I.P,s=()=>{I.save();bump();},g=id=>$(id);
-  on("st-vp","change",e=>{P.vpOn=e.target.checked;s();});on("st-tpo","change",e=>{P.tpoOn=e.target.checked;s();});on("st-ses","change",e=>{P.sesOn=e.target.checked;s();});
+  on("st-vp","change",e=>{P.vpOn=e.target.checked;s();});on("st-pn","change",e=>{P.pnOn=e.target.checked;s();hooks.pn&&hooks.pn();});on("st-pv","change",e=>{P.pnVol=e.target.checked;s();});on("st-pd","change",e=>{P.pnDelta=e.target.checked;s();});on("st-pt","change",e=>{P.pnTpo=e.target.checked;s();});on("st-tpo","change",e=>{P.tpoOn=e.target.checked;s();});on("st-ses","change",e=>{P.sesOn=e.target.checked;s();});
   on("st-ss","change",e=>{P.sesShade=e.target.checked;s();});on("st-sb","change",e=>{P.sesBox=e.target.checked;s();});on("st-sl","change",e=>{P.sesLiq=e.target.checked;s();});
   const n=(id,k,lo,hi)=>on(id,"change",e=>{P[k]=Math.min(hi,Math.max(lo,Math.round(+e.target.value)||lo));e.target.value=P[k];s();});
-  n("st-vr","vpRows",12,160);n("st-vw","vpW",8,60);n("st-vv","vpVA",50,95);
+  n("st-vr","vpRows",12,160);n("st-pw","pnW",10,50);{const w=g("st-pw");if(w)w.addEventListener("change",()=>hooks.pn&&hooks.pn());}n("st-vw","vpW",8,60);n("st-vv","vpVA",50,95);
   on("st-vs","change",e=>{P.vpSide=e.target.value;s();});on("st-vd","change",e=>{P.vpDelta=e.target.value==="clv";s();});
   on("st-vm","change",e=>{P.volMode=e.target.value;s();hooks.volMode();});}
 
-window.NvxST={init(api){I=api;},sync(){if(I&&mount())bump();},detach(){cancelAnimationFrame(raf);raf=0;document.querySelectorAll("#tv-st").forEach(e=>e.remove());cv=cx=null;sig="";},popHtml,wire,bump};
+window.NvxST={calc,init(api){I=api;},sync(){if(I&&mount())bump();},detach(){cancelAnimationFrame(raf);raf=0;document.querySelectorAll("#tv-st").forEach(e=>e.remove());cv=cx=null;sig="";},popHtml,wire,bump};
 })();

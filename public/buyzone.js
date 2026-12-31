@@ -133,7 +133,7 @@ function renderTable(items){
     const z=inZone(r),parts=r.parts||{},tip="Pullback "+parts.pullback+"/30 · RSI cooled "+parts.cooled+"/20 · Trend "+parts.trend+"/20 · Turning up "+parts.turning+"/15 · Holding "+parts.support+"/10 · Liquidity "+parts.liquidity+"/5";
     const after=[["1h",r.o1h],["4h",r.o4h],["24h",r.o24h]].map(([l,o])=>'<span class="'+(o?(o.pct>=0?"pos":"neg"):"muted")+'">'+l+" "+(o?pct(o.pct):"…")+'</span>').join(" ");
     return '<tr data-sym="'+esc(r.symbol)+'" class="gz-r s-'+r.status+'">'+
-    '<td class="g-coin"><b>'+esc(r.base)+'</b>'+(r.count>1?' <span class="g-x">×'+r.count+'</span>':"")+(r.name?'<small class="gz-nm">'+esc(r.name)+'</small>':"")+'</td>'+
+    '<td class="g-coin">'+(window.NvxGolden&&NvxGolden.unseen&&NvxGolden.unseen(r.symbol)?'<span class="g-dot" title="New alert you have not opened yet — click the coin to clear this"></span>':"")+'<b>'+esc(r.base)+'</b>'+(r.count>1?' <span class="g-x">×'+r.count+'</span>':"")+(r.name?'<small class="gz-nm">'+esc(r.name)+'</small>':"")+'</td>'+
     '<td class="gz-st"><span class="gz-badge s-'+r.status+'">'+LABEL[r.status]+'</span><small>'+esc(why(r))+'</small></td>'+
     '<td class="gz-score" title="'+esc(tip)+'"><div class="gz-bar"><i style="width:'+r.score+'%"></i></div><b>'+r.score+'</b></td>'+pp(r.symbol)+
     '<td><b>'+px(r.now)+'</b>'+(z?'<small class="gz-in">IN ZONE</small>':"")+'</td>'+
@@ -141,7 +141,7 @@ function renderTable(items){
     '<td>'+(r.retr==null?"—":r.retr.toFixed(0)+"%")+'</td><td class="'+(r.ext>=0?"pos":"neg")+'">'+pct(r.ext)+'</td>'+
     '<td>'+[r.r15,r.r1h,r.r4h].map(v=>v==null?"—":Math.round(v)).join(" · ")+'</td>'+
     '<td class="g-when"><b>'+esc(r.rule||"")+'</b><small>'+esc(clock(r.addedAt))+'</small></td><td class="gz-after">'+after+'</td></tr>';}).join("")+'</tbody></table></div>';
-  body.querySelectorAll("tr[data-sym]").forEach(tr=>tr.onclick=()=>{if(typeof openDetail==="function")openDetail(tr.dataset.sym);});
+  body.querySelectorAll("tr[data-sym]").forEach(tr=>tr.onclick=()=>{if(window.NvxGolden&&NvxGolden.seen){NvxGolden.seen(tr.dataset.sym);const d=tr.querySelector(".g-dot");if(d)d.remove();}if(typeof openDetail==="function")openDetail(tr.dataset.sym);});
 }
 function cell(a){return !a||!a.n?'<span class="muted">…</span>':'<b class="'+(a.win>=50?"pos":"neg")+'">'+a.win+'%</b> <small>'+pct(a.avg)+' · '+a.n+'</small>';}
 function renderStats(){
