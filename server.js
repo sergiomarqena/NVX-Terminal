@@ -13,6 +13,7 @@ import {createHunt} from "./hunt.js";
 import {createNextra} from "./nextra.js";
 import {replay as whyReplay} from "./whynot.js";
 import {createFlow} from "./flow.js";
+import {createPulse} from "./pulse.js";
 import {createLive} from "./live.js";
 import zlib from "node:zlib";
 import {monitorEventLoopDelay} from "node:perf_hooks";
@@ -92,12 +93,14 @@ function zone(v){return v==null?"loading":v>=70?"overbought":v>=60?"strong":v<=3
 /* a frame is {times[],closes[],...}: only closes are needed for RSI, which keeps 1,300 coins x 7 frames small */
 /* RSI is always shown while the ticker feed is fresh: a candle series that is a little behind (queue busy) is still extended by live ticks, so values must not blink out */
 function calc(c,tf){const f=c.frames[tf];if(!f)return null;if(Date.now()-(c.tickAt||0)>180000)return null;return round(rsi(f.closes));}
-function setFrame(c,tf,times,closes){c.frames[tf]={times:times.slice(-MAXC),closes:closes.slice(-MAXC),fetchedLast:times.at(-1)||0,fetchedAt:Date.now(),synth:0,nextAt:0};}
+/* quote-volume per candle is kept for 5m / 15m / 1h too (the DEPTH tab reads it for the fading check); it comes from the candle rows already downloaded, so it costs no request */
+const VOL_TF=new Set(["5m","15m","1h"]);
+function setFrame(c,tf,times,closes,vols){c.frames[tf]={times:times.slice(-MAXC),closes:closes.slice(-MAXC),vols:vols&&VOL_TF.has(tf)?vols.slice(-MAXC):null,fetchedLast:times.at(-1)||0,fetchedAt:Date.now(),synth:0,nextAt:0};}
 function agg(f,periodMs){if(!f)return null;const t=[],cl=[];for(let i=0;i<f.times.length;i++){const k=Math.floor(f.times[i]/periodMs)*periodMs;if(t.length&&t[t.length-1]===k)cl[cl.length-1]=f.closes[i];else{t.push(k);cl.push(f.closes[i]);}}return{times:t.slice(-MAXC),closes:cl.slice(-MAXC)};}
 function derive(c){for(const[tf,src]of[["12h","4h"],["2d","1d"],["3d","1d"]]){const d=agg(c.frames[src],TF_MS[tf]);if(d)c.frames[tf]=d;}}
 /* Live price -> latest candle. Keeps RSI moving every ticker refresh without re-downloading candles;
    when a candle period has rolled over, a synthetic candle is opened until the real one is fetched. */
-function applyTick(c,now){const p=c.price;if(!(p>0))return;for(const tf of LOAD_ORDER){const f=c.frames[tf];if(!f||!f.closes.length)continue;const n=f.times.length,last=f.times[n-1],ms=TF_MS[tf];if(now>=last+ms){const steps=Math.floor((now-last)/ms);f.synth=(f.synth||0)+steps;f.times.push(last+steps*ms);f.closes.push(p);if(f.times.length>MAXC){f.times.shift();f.closes.shift();}}else f.closes[n-1]=p;}derive(c);}
+function applyTick(c,now){const p=c.price;if(!(p>0))return;for(const tf of LOAD_ORDER){const f=c.frames[tf];if(!f||!f.closes.length)continue;const n=f.times.length,last=f.times[n-1],ms=TF_MS[tf];if(now>=last+ms){const steps=Math.floor((now-last)/ms);f.synth=(f.synth||0)+steps;f.times.push(last+steps*ms);f.closes.push(p);if(f.vols)f.vols.push(0);if(f.times.length>MAXC){f.times.shift();f.closes.shift();if(f.vols)f.vols.shift();}}else f.closes[n-1]=p;}derive(c);}
 function detectDivergence(c){const a=c.frames["4h"]?.closes||[];if(a.length<50)return"NONE";const x=a.slice(-50),rv=x.map((_,i)=>rsi(x.slice(0,i+1))),p=[];for(let i=5;i<x.length-5;i++){const w=x.slice(i-5,i+6);if(x[i]===Math.max(...w))p.push({price:x[i],rsi:rv[i],type:"H"});if(x[i]===Math.min(...w))p.push({price:x[i],rsi:rv[i],type:"L"});}const hi=p.filter(z=>z.type==="H"&&z.rsi!=null),lo=p.filter(z=>z.type==="L"&&z.rsi!=null);if(hi.length>1){const a=hi.at(-2),b=hi.at(-1);if(b.price>a.price&&b.rsi<a.rsi)return"BEARISH";}if(lo.length>1){const a=lo.at(-2),b=lo.at(-1);if(b.price<a.price&&b.rsi>a.rsi)return"BULLISH";}return"NONE";}
 /* HD vortex: move = price change over about the last 3 candles of the timeframe (1d: 24 h); momentum = that move measured in "normal candle sizes" for this coin (so a calm coin moving 2% is hotter than a wild coin moving 2%) */
 const MVK={"5m":3,"15m":3,"1h":3,"4h":3,"1d":1};
@@ -290,7 +293,7 @@ async function runJob({c,tf,key}){
   try{
     const prev=c.frames[tf]?.fetchedLast||0,rows=await fetchRows(c.symbol,tf,100);
     if(!Array.isArray(rows)||!rows.length){retryAt.set(key,Date.now()+600000);return;}
-    setFrame(c,tf,rows.map(x=>num(x[0])),rows.map(x=>num(x[4])));
+    setFrame(c,tf,rows.map(x=>num(x[0])),rows.map(x=>num(x[4])),VOL_TF.has(tf)?rows.map(x=>num(x[7])||num(x[5])*num(x[4])):null);
     const f=c.frames[tf],now=Date.now(),due=f.fetchedLast+TF_MS[tf]+2000,tick=tickMode(c,tf);
     if(tick){f.tick=true;f.nextAt=now+RESYNC[tf]*(.8+.4*Math.random());alerts.reseed(c.symbol,tf);}
     else f.nextAt=due>now?due:now+TF_MS[tf]; // pairs that did not trade in the latest period are re-checked one period later
@@ -397,12 +400,15 @@ async function recentTrades(symbol){
   return{source:"MEXC futures trades",rows:rows.map(x=>({t:+x.t,q:(+x.p)*(+x.v)*size,buy:+x.T===1}))};}
 /* order-flow lab (spoof / iceberg suspects, big-order walls): depth + trades of every futures coin, scanned at FLOW_RATE requests/s (2 by default, of the shared 8/s) */
 let flowList=[],flowListAt=0;
-const flow=createFlow({app,logErr,dataDir:DATA_DIR,rate:Math.max(.5,Math.min(5,Number(process.env.FLOW_RATE||2))),prioReady:()=>Date.now()>=fBackoff,prof:sym=>{const c=state.coins.get(sym);return c?{vol:c.quoteVolume||0,oi:c.openInterest||0,mcap:c.mcap||0}:{};},ready:()=>Date.now()>=fBackoff&&fNext-Date.now()<1200, /* the order-flow sweep only uses slots nobody is waiting for */
+let pulseRef=null;
+const flow=createFlow({app,logErr,dataDir:DATA_DIR,rate:Math.max(.5,Math.min(5,Number(process.env.FLOW_RATE||1))),watch:()=>pulseRef?pulseRef.watchSet():new Set(),prioReady:()=>Date.now()>=fBackoff,prof:sym=>{const c=state.coins.get(sym);return c?{vol:c.quoteVolume||0,oi:c.openInterest||0,mcap:c.mcap||0}:{};},ready:()=>Date.now()>=fBackoff&&fNext-Date.now()<1200, /* the order-flow sweep only uses slots nobody is waiting for */
   coins:()=>{const t=Date.now();if(t-flowListAt>5000){flowListAt=t;flowList=[...state.coins.values()].filter(c=>c.fsym&&c.price>0).sort((a,b)=>(b.quoteVolume||0)-(a.quoteVolume||0)).map((c,i)=>({sym:c.symbol,b:c.base,p:c.price,chg:c.change24h,vol:c.quoteVolume,rsi:calc(c,"4h"),rank:i}));}return flowList;},
   size:sym=>{const c=state.coins.get(sym);return c&&c.fsym?(contractInfo.get(c.fsym)||{}).size||1:1;},
   depth:async(sym,prio)=>{const c=state.coins.get(sym);if(!c||!c.fsym)throw new Error("no futures contract");const d=await futGetP("/api/v1/contract/depth/"+c.fsym+"?limit=50",!!prio,prio==="bg"?25000:0);if(!d||!Array.isArray(d.bids)||!Array.isArray(d.asks))throw new Error("depth: unexpected shape");return d;},
   deals:async(sym,prio)=>{const c=state.coins.get(sym);if(!c||!c.fsym)return[];const r=await futGetP("/api/v1/contract/deals/"+c.fsym+"?limit=100",!!prio,prio==="bg"?25000:0);return Array.isArray(r)?r:[];}});
 setInterval(()=>{for(const c of state.coins.values())if(c.fsym&&c.price>0)flow.tick(c.symbol,c.price);},15000);
+const pulse=createPulse({app,coins:()=>state.coins,calc,rows:fetchRows,alerts,logErr,dataDir:DATA_DIR,power:sym=>flow.power(sym),touch:()=>flow.touch()});pulseRef=pulse;
+setInterval(()=>{try{pulse.evaluate();}catch(e){logErr(e);}},15000);
 flow.start();   /* always on: the old FLOW_OFF switch is gone, a leftover FLOW_OFF variable on the host does nothing */
 const gainers=createGainers({app,coins:()=>state.coins,alerts,logErr});
 const hunt=createHunt({app,coins:()=>state.coins,alerts,fetchRows,logErr,settings:()=>alerts.settings()});huntRef=hunt;
@@ -424,7 +430,7 @@ const obFeed={contract:obContract,
 const nextra=createNextra({app,ticks:async()=>curSrc==="futures"?await futRows():[],alerts,ctx:nxCtx,logErr,feed:obFeed});
 const pumplab=createPumpLab({app,coins:()=>state.coins,get,rows:fetchRows,trades:recentTrades,klines,alerts,watch:()=>[...alerts.golden().map(g=>g.symbol),...radar.symbols()],ready:()=>state.progress.percent>=100,logErr,isBig:c=>radar.isBig(c)});
 /* one shutdown path: save what is only kept in memory (radar sampling history, OI history), then exit */
-for(const sig of["SIGTERM","SIGINT"])process.once(sig,()=>{try{radar.flush();}catch{}try{setups.flush();}catch{}try{pumplab.flush();}catch{}try{gainers.flush();}catch{}try{hunt.flush();}catch{}try{nextra.flush();}catch{}try{saveOI();}catch{}process.exit(0);});
+for(const sig of["SIGTERM","SIGINT"])process.once(sig,()=>{try{radar.flush();}catch{}try{pulse.flush();}catch{}try{setups.flush();}catch{}try{pumplab.flush();}catch{}try{gainers.flush();}catch{}try{hunt.flush();}catch{}try{nextra.flush();}catch{}try{saveOI();}catch{}process.exit(0);});
 app.get("/api/backtest",async(req,res)=>{try{if(limited(req,30))return res.status(429).json({error:"Too many requests."});const symbol=String(req.query.symbol||"").toUpperCase();if(!/^[A-Z0-9]{4,24}$/.test(symbol))return res.status(400).json({error:"Invalid symbol."});const rows=await fetchRows(symbol,"4h",500),closes=rows.map(x=>num(x[4])),values=closes.map((_,i)=>i<PERIOD?null:rsi(closes.slice(0,i+1)));let entry=null,trades=[];for(let i=PERIOD+1;i<values.length;i++){const p=values[i-1],v=values[i];if(p==null||v==null)continue;if(entry===null&&p<30&&v>=30)entry={price:closes[i],time:num(rows[i][0])};else if(entry&&v>=50){trades.push({entry:entry.price,exit:closes[i],returnPct:(closes[i]-entry.price)/entry.price*100,entryTime:entry.time,exitTime:num(rows[i][0])});entry=null;}}const wins=trades.filter(t=>t.returnPct>0).length,net=trades.reduce((a,t)=>a+t.returnPct,0);let equity=0,peak=0,maxDd=0;for(const t of trades){equity+=t.returnPct;peak=Math.max(peak,equity);maxDd=Math.max(maxDd,peak-equity);}res.json({symbol,timeframe:"4h",period:14,historyBars:rows.length,trades:trades.length,wins,losses:trades.length-wins,winRate:trades.length?wins/trades.length*100:null,netReturnPct:net,maxDrawdownPct:maxDd,latestTrades:trades.slice(-8).reverse(),method:"Educational RSI-14 illustration: cross back above 30, exit at 50.",disclaimer:"Historical illustration only; excludes fees and slippage. Not a prediction or recommendation."});}catch(e){res.status(502).json({error:e.message});}});
 const live=createLive({server,url:process.env.MEXC_FUTURES_WS||(process.env.MEXC_FUTURES_URL?FUT.replace(/^http/,"ws")+"/edge":"wss://contract.mexc.com/edge"),fsymOf:sym=>{const c=state.coins.get(sym);return c&&c.fsym?c.fsym:null;},logErr});
 server.on("upgrade",(req,socket,head)=>{if(req.url==="/live"&&curSrc!=="spot")return live.handle(req,socket,head);if(req.url!=="/ws")return socket.destroy();wss.handleUpgrade(req,socket,head,ws=>wss.emit("connection",ws,req));});

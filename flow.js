@@ -23,9 +23,9 @@ const tierOf=p=>{const v=p.vol||0,m=p.mcap||0,o=p.oi||0;return TIERS.find(t=>t.n
 /* smallest sizes that count for this coin (USD): a wall, and an iceberg that traded at one price */
 const bars=(p,sd)=>{const F3=(p.vol||0)/480;return{wall:Math.max(3000,.04*F3,.00004*(p.oi||0)),ice:Math.max(5000,.25*F3,.00015*(p.oi||0),.02*(sd||0)),F3};};
 
-export function createFlow({app,coins,depth,deals,size,rsiOf,prof=()=>({}),ready=()=>true,prioReady=()=>true,logErr=()=>{},dataDir="./data",rate=2,now=()=>Date.now()}){
+export function createFlow({app,coins,depth,deals,size,rsiOf,prof=()=>({}),ready=()=>true,prioReady=()=>true,watch=null,logErr=()=>{},dataDir="./data",rate=2,now=()=>Date.now()}){
   const CS=new Map(),FOCUS=new Map(),FILE=dataDir+"/flow-events.json";
-  let events=[],evSeq=1,dirty=false,busy=false,fbusy=false,fcount=0,started=false,scanned=0,lastScan=0,okN=0,failN=0,lastErr="";
+  let events=[],evSeq=1,dirty=false,busy=false,fbusy=false,fcount=0,started=false,scanned=0,lastScan=0,viewAt=0,okN=0,failN=0,lastErr="";
   try{const d=JSON.parse(fs.readFileSync(FILE,"utf8"));if(Array.isArray(d.events)){events=d.events.filter(e=>e&&e.t>now()-KEEP);evSeq=1+events.reduce((m,e)=>Math.max(m,e.id||0),0);}}catch{}
   const save=()=>{if(!dirty)return;dirty=false;try{fs.mkdirSync(dataDir,{recursive:true});events=events.filter(e=>e.t>now()-KEEP).slice(-4000);const tmp=FILE+".tmp";fs.writeFileSync(tmp,JSON.stringify({events}));fs.renameSync(tmp,FILE);}catch(e){logErr(e);}};
 
@@ -156,7 +156,7 @@ export function createFlow({app,coins,depth,deals,size,rsiOf,prof=()=>({}),ready
 
   /* ---- scheduler ---- */
   const interest=(c,info)=>{const sp=scoreOf(c.sym,"spoof")/100,ic=scoreOf(c.sym,"ice")/100;return clamp(Math.max(sp,ic,c.cur.length?.35:0,Math.min(1,Math.abs(info.chg||0)/12)*.5,info.rank<30?.3:0));};
-  const period=(c,info)=>clamp(300000/(1+6*interest(c,info)),15000,300000);
+  const period=(c,info)=>watch?30000:clamp(300000/(1+6*interest(c,info)),15000,300000);
   async function scanOne(sym,prio){
     const c=cs(sym);let d;try{d=await depth(sym,prio);}catch(e){c.err=String(e.message||e).slice(0,80);c.errAt=now();failN++;lastErr=c.err;throw e;}okN++;analyse(c,d,now(),infoOf(sym));
     const hot=c.cur.some(t=>t.dLast<1.2);
@@ -165,11 +165,12 @@ export function createFlow({app,coins,depth,deals,size,rsiOf,prof=()=>({}),ready
   async function tick(){
     /* the sweep only uses idle request slots; if the pacer stays busy for 3 s it takes ONE priority slot, so scanning never starves completely */
     const free=ready(),starving=!free&&now()-lastScan>3000&&prioReady();
-    if(busy||!(free||starving))return;busy=true;
+    /* the book sweep only runs while somebody has the DEPTH tab open (touch() is called by its requests) */
+    if(busy||!(free||starving)||now()-viewAt>150000)return;busy=true;
     try{
-      const list=coins(),t=now();let best=null,bp=0;scanned=0;
+      const list=coins(),t=now(),W=watch?watch():null;let best=null,bp=0;scanned=0;
       for(const info of list){const c=CS.get(info.sym);if(c&&c.snaps)scanned++;
-        if(FOCUS.has(info.sym))continue;
+        if(FOCUS.has(info.sym)||(W&&!W.has(info.sym)))continue;
         const age=c&&c.at?t-c.at:1e9,per=c?period(c,info):60000,p=Math.min(age,6e5)/per;
         if(p>bp){bp=p;best=info;}}
       if(best&&bp>=.9){cs(best.sym).b=best.b;lastScan=now();await scanOne(best.sym,starving?"bg":false);}
@@ -222,6 +223,6 @@ export function createFlow({app,coins,depth,deals,size,rsiOf,prof=()=>({}),ready
   app.get("/api/flow/universe",(_q,res)=>{res.set("Cache-Control","no-store").json(universe());});
   app.get("/api/flow/coin",(req,res)=>{
     const sym=String(req.query.symbol||"").toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,24);
-    const v=coinView(sym,req.query.live!=="0");if(!v)return res.status(404).json({error:"unknown coin"});res.set("Cache-Control","no-store").json(v);});
-  return{start,universe,coinView,tick:(sym,p)=>{const c=cs(sym);c.px.push({t:now(),p});if(c.px.length>240)c.px.shift();},scanOne,analyse,onDeals,cs,events:()=>events,scoreOf,focusTick,save,_tick:tick};
+    viewAt=now();const v=coinView(sym,req.query.live!=="0");if(!v)return res.status(404).json({error:"unknown coin"});res.set("Cache-Control","no-store").json(v);});
+  return{start,universe,coinView,touch:()=>{viewAt=now();},power:sym=>{const c=CS.get(sym);return c&&c.pw&&c.at&&now()-c.at<10*60000?c.pw.adj:null;},tick:(sym,p)=>{const c=cs(sym);c.px.push({t:now(),p});if(c.px.length>240)c.px.shift();},scanOne,analyse,onDeals,cs,events:()=>events,scoreOf,focusTick,save,_tick:tick};
 }
