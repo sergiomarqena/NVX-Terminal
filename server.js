@@ -7,6 +7,7 @@ import {createRadar} from "./radar.js";
 import {createDaily} from "./dailybase.js";
 import {createSetups} from "./setups.js";
 import {createPumpLab} from "./pumplab.js";
+import {createAiList} from "./ailist.js";
 import {createMcap} from "./mcap.js";
 import {createGainers} from "./gainers.js";
 import {createHunt} from "./hunt.js";
@@ -429,8 +430,9 @@ const obFeed={contract:obContract,
   liquid:n=>[...state.coins.values()].filter(c=>c.fsym&&c.price>0).sort((a,b)=>(b.quoteVolume||0)-(a.quoteVolume||0)).slice(0,n).map(c=>c.base)};
 const nextra=createNextra({app,ticks:async()=>curSrc==="futures"?await futRows():[],alerts,ctx:nxCtx,logErr,feed:obFeed});
 const pumplab=createPumpLab({app,coins:()=>state.coins,get,rows:fetchRows,trades:recentTrades,klines,alerts,watch:()=>[...alerts.golden().map(g=>g.symbol),...radar.symbols()],ready:()=>state.progress.percent>=100,logErr,isBig:c=>radar.isBig(c)});
+const ailist=createAiList({app,coins:()=>state.coins,calc,pumplab,setups,pulse,gainers,push:p=>alerts.sendPush(p),auth:alerts.auth,broadcast,logErr,dataDir:DATA_DIR,isBig:c=>radar.isBig(c),isTradfi:s=>isTradfi(s)});
 /* one shutdown path: save what is only kept in memory (radar sampling history, OI history), then exit */
-for(const sig of["SIGTERM","SIGINT"])process.once(sig,()=>{try{radar.flush();}catch{}try{pulse.flush();}catch{}try{setups.flush();}catch{}try{pumplab.flush();}catch{}try{gainers.flush();}catch{}try{hunt.flush();}catch{}try{nextra.flush();}catch{}try{saveOI();}catch{}process.exit(0);});
+for(const sig of["SIGTERM","SIGINT"])process.once(sig,()=>{try{radar.flush();}catch{}try{pulse.flush();}catch{}try{setups.flush();}catch{}try{pumplab.flush();}catch{}try{gainers.flush();}catch{}try{hunt.flush();}catch{}try{nextra.flush();}catch{}try{ailist.flush();}catch{}try{saveOI();}catch{}process.exit(0);});
 app.get("/api/backtest",async(req,res)=>{try{if(limited(req,30))return res.status(429).json({error:"Too many requests."});const symbol=String(req.query.symbol||"").toUpperCase();if(!/^[A-Z0-9]{4,24}$/.test(symbol))return res.status(400).json({error:"Invalid symbol."});const rows=await fetchRows(symbol,"4h",500),closes=rows.map(x=>num(x[4])),values=closes.map((_,i)=>i<PERIOD?null:rsi(closes.slice(0,i+1)));let entry=null,trades=[];for(let i=PERIOD+1;i<values.length;i++){const p=values[i-1],v=values[i];if(p==null||v==null)continue;if(entry===null&&p<30&&v>=30)entry={price:closes[i],time:num(rows[i][0])};else if(entry&&v>=50){trades.push({entry:entry.price,exit:closes[i],returnPct:(closes[i]-entry.price)/entry.price*100,entryTime:entry.time,exitTime:num(rows[i][0])});entry=null;}}const wins=trades.filter(t=>t.returnPct>0).length,net=trades.reduce((a,t)=>a+t.returnPct,0);let equity=0,peak=0,maxDd=0;for(const t of trades){equity+=t.returnPct;peak=Math.max(peak,equity);maxDd=Math.max(maxDd,peak-equity);}res.json({symbol,timeframe:"4h",period:14,historyBars:rows.length,trades:trades.length,wins,losses:trades.length-wins,winRate:trades.length?wins/trades.length*100:null,netReturnPct:net,maxDrawdownPct:maxDd,latestTrades:trades.slice(-8).reverse(),method:"Educational RSI-14 illustration: cross back above 30, exit at 50.",disclaimer:"Historical illustration only; excludes fees and slippage. Not a prediction or recommendation."});}catch(e){res.status(502).json({error:e.message});}});
 const live=createLive({server,url:process.env.MEXC_FUTURES_WS||(process.env.MEXC_FUTURES_URL?FUT.replace(/^http/,"ws")+"/edge":"wss://contract.mexc.com/edge"),fsymOf:sym=>{const c=state.coins.get(sym);return c&&c.fsym?c.fsym:null;},logErr});
 server.on("upgrade",(req,socket,head)=>{if(req.url==="/live"&&curSrc!=="spot")return live.handle(req,socket,head);if(req.url!=="/ws")return socket.destroy();wss.handleUpgrade(req,socket,head,ws=>wss.emit("connection",ws,req));});
@@ -440,7 +442,7 @@ wss.on("connection",ws=>{ws.send(JSON.stringify({type:"hello",data:{status:state
 const every=(ms,fn)=>setInterval(()=>fn().catch(logErr),ms);
 /* stocks / ETFs / indices / commodities that MEXC lists as futures: drop them from every stored list (MEXC's own metadata decides) */
 const isTradfi=sym=>{const s=String(sym||"").toUpperCase(),k=s.includes("_")?s:/USDT$/.test(s)?s.replace(/USDT$/,"_USDT"):s+"_USDT";const i=contractInfo.get(k);return !!(i&&i.tradfi)||nonCrypto(s.replace(/_?USDT$/,""));};
-function purgeTradfi(){if(!contractInfo.size)return;let n=0;for(const m of[alerts,radar,setups,pumplab,hunt,gainers,nextra,daily]){try{if(m&&typeof m.purge==="function")n+=Number(m.purge(isTradfi))||0;}catch(e){logErr(e);}}if(n)console.log("Removed "+n+" stock/ETF/commodity entries from stored lists");}
+function purgeTradfi(){if(!contractInfo.size)return;let n=0;for(const m of[alerts,radar,setups,pumplab,hunt,gainers,nextra,daily,ailist]){try{if(m&&typeof m.purge==="function")n+=Number(m.purge(isTradfi))||0;}catch(e){logErr(e);}}if(n)console.log("Removed "+n+" stock/ETF/commodity entries from stored lists");}
 server.listen(PORT,"0.0.0.0",async()=>{
   console.log("NORDVEX RSI Screener listening on "+PORT);
   for(;;){try{state.status="LOADING UNIVERSE";await refreshUniverse();break;}catch(e){state.status="DEGRADED";logErr(e);console.error("Universe load failed, retrying in 20s:",e.message);await sleep(20000);}}

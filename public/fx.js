@@ -39,7 +39,7 @@ function paintVoice(){if(vbtn){vbtn.textContent=voiceOn?"🗣 Voice":"🤐 Voice
 function speak(text,force){
   if(!voiceOn&&!force)return false;
   try{if(!("speechSynthesis"in window))return false;const u=new SpeechSynthesisUtterance(text);u.lang="en-US";u.rate=.95;u.pitch=1;u.volume=1;
-    const q=speechSynthesis;if(q.speaking&&q.pending)q.cancel();q.speak(u);return true;}catch{return false;}
+    const q=speechSynthesis;if(q.paused)q.resume();if(q.speaking&&q.pending)q.cancel();q.speak(u);if(q.paused)q.resume();return true;}catch{return false;}
 }
 const say=(base)=>String(base||"").replace(/[0-9]+/g,m=>" "+m+" ").replace(/([A-Z])(?=[A-Z])/g,"$1 ").trim();   // "PEPE" -> "P E P E" is worse than the word, so only split digits
 const names=(items,key="base")=>{const b=items.map(x=>String(x[key]||x).replace(/USDT$/,"")),h=b.slice(0,3).join(", ");return b.length>3?h+" and "+(b.length-3)+" more":b.length===2?b.join(" and "):h;};
@@ -58,7 +58,7 @@ function hook(){
 function good(kind,items){
   flash(10000);
   if(window.NvxSound)NvxSound.goodChime();
-  const w={buy:"Best buy zone",leg:"Second leg",radar:"Early pump"}[kind]||"Good coin";
+  const w={buy:"Best buy zone",leg:"Second leg",radar:"Early pump",ai:"Nextra A I buy zone",aiadd:"Nextra A I added"}[kind]||"Good coin";
   speak(w+". "+names(items));
 }
 

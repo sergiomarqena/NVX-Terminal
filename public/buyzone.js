@@ -42,6 +42,7 @@ function good(kind,items){
   const fresh=items.filter(x=>{const k=kind+"|"+x.symbol,t=firedKey.get(k);if(t&&Date.now()-t<10*60000)return false;firedKey.set(k,Date.now());return true;});
   if(!fresh.length||!window.NvxFx)return;
   NvxFx.good(kind==="setup"?"buy":kind,fresh);
+  if(window.NvxBg)NvxBg.notify("NORDVEX: "+({buy:"BEST BUY",leg:"2nd Leg",radar:"Early Pump",setup:"S+ Setup"}[kind]||"Good coin"),fresh.slice(0,4).map(x=>x.base).join(", "),"nvx-good-"+kind);
   note({buy:"✦ BEST BUY: ",leg:"🚀 2ND LEG: ",radar:"🛰 EARLY PUMP: ",setup:"🌟 S+ SETUP: "}[kind]+fresh.slice(0,3).map(x=>x.base).join(", "));
 }
 let prevStatus=null,seenRadar=null,SU=null,seenSetup=null;
@@ -523,6 +524,7 @@ window.NvxBZ={onPush(d){load();},onRadar(d){load();}};
 let init="screener";try{init=location.hash==="#golden"?"golden":location.hash==="#chart"?"chart":location.hash==="#nextra"?"nextra":location.hash==="#depth"?"depth":localStorage.getItem("nvx-tab")||"screener";}catch{}
 window.NvxSetTab=t=>setTab(t,true);
 setTab(init,false);load();
-setInterval(()=>{if(tab==="golden"&&!document.hidden)load();},5000);
-setInterval(()=>{if(tab!=="golden"&&!document.hidden)load();},15000);
+/* runs in a Worker timer, so it keeps detecting good coins (and the voice / sound / notification follow) while the window is hidden or minimised */
+{let n=0;const run=()=>{n++;if(document.hidden){if(n%2===0)load();}else if(tab==="golden")load();else if(n%3===0)load();};
+ if(window.NvxBg)NvxBg.every(5000,run);else setInterval(run,5000);}
 })();

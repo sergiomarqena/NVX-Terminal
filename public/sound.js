@@ -32,5 +32,5 @@ window.onServerAlert=function(d){
 function goodChime(){if(!on)return false;unlock();if(!ctx||ctx.state!=="running")return false;const t=ctx.currentTime+.02;
   tone(392,t,1.1,.12);tone(587.3,t,.9,.06);[784,1046.5,1318.5,1568,2093].forEach((f,i)=>tone(f,t+.05+i*.085,.55,.17));tone(2637,t+.5,.9,.07);tone(3136,t+.62,.9,.04);
   try{navigator.vibrate&&navigator.vibrate([90,50,90,50,160]);}catch{}return true;}
-window.NvxSound={chime:()=>chime(true),alertChime,goodChime,isOn:()=>on,toast};
+window.NvxSound={unlock,chime:()=>chime(true),alertChime,goodChime,isOn:()=>on,toast};
 })();

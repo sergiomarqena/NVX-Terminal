@@ -260,10 +260,16 @@ function nxFx(){
   if(!g){g=document.createElement("canvas");g.id="tv-ob";g.className="tv-ob";pe.appendChild(g);}
   loadNx(false);if(!nxRaf)nxRaf=requestAnimationFrame(nxLoop);
 }
+/* the candle canvases of the chart itself (inside its table), never our own overlays (drawings, studies, glow, order blocks, snow): those are
+   appended to the same container and, after a rebuild, can come first in the DOM; the glow then copied an indicator layer instead of the candles */
+function chartCanvases(pe){
+  let cv=[...pe.querySelectorAll("table canvas")];
+  if(!cv.length)cv=[...pe.querySelectorAll("canvas")].filter(c=>!/^(tv-glow|tv-ob|tv-dw|tv-dwcap|tv-st|tv-snow)/.test(c.id)&&!/tv-(glow|ob|snow)/.test(c.className));
+  return cv.filter(c=>c.width>150&&c.height>100);}
 function nxLoop(t){
   nxRaf=0;const pe=$("tv-price-c"),g=$("tv-ob");if(!pe||!g||!nxOn()||!priceChart)return;
   nxRaf=requestAnimationFrame(nxLoop);if(t-nxDraw<60)return;nxDraw=t;
-  const cv=[...pe.querySelectorAll("canvas")].filter(c=>c!==g&&c.id!=="tv-glow"&&c.width>150&&c.height>100);if(!cv.length)return;
+  const cv=chartCanvases(pe);if(!cv.length)return;
   const W=Math.max(...cv.map(c=>c.width)),H=Math.max(...cv.map(c=>c.height)),src=cv.filter(c=>c.width===W&&c.height===H)[0],pr=pe.getBoundingClientRect(),r=src.getBoundingClientRect();
   if(g.width!==W||g.height!==H){g.width=W;g.height=H;}
   g.style.cssText="left:"+(r.left-pr.left)+"px;top:"+(r.top-pr.top)+"px;width:"+r.width+"px;height:"+r.height+"px";
@@ -446,7 +452,7 @@ let glowRaf=0,glowAt=0;
 function glowDraw(t){
   glowRaf=0;const pe=$("tv-price-c"),g=$("tv-glow");if(!pe||!g||!colors().glow)return;
   glowRaf=requestAnimationFrame(glowDraw);if(t-glowAt<45)return;glowAt=t;
-  const cv=[...pe.querySelectorAll("canvas")].filter(c=>c!==g&&c.width>150&&c.height>100);if(!cv.length)return;
+  const cv=chartCanvases(pe);if(!cv.length)return;
   const W=Math.max(...cv.map(c=>c.width)),H=Math.max(...cv.map(c=>c.height)),src=cv.filter(c=>c.width===W&&c.height===H)[0],pr=pe.getBoundingClientRect(),r=src.getBoundingClientRect();
   if(g.width!==W||g.height!==H){g.width=W;g.height=H;}
   g.style.cssText="left:"+(r.left-pr.left)+"px;top:"+(r.top-pr.top)+"px;width:"+r.width+"px;height:"+r.height+"px";
